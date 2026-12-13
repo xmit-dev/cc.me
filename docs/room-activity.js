@@ -14,7 +14,6 @@ let metric = "active_rooms";
 let days = [];
 let selected = 29;
 let today;
-let since;
 
 function reading(index) {
   const { day, counts } = days[index];
@@ -39,7 +38,7 @@ function select(index) {
 function draw() {
   const max = Math.max(1, ...days.map(({ counts }) => counts?.[metric] ?? 0));
   $("activity-max").textContent = number.format(max);
-  $("activity-description").textContent = metrics[metric][2] + (since >= days[0].day ? " Tracking began " + shortDate.format(date(since)) + "." : "");
+  $("activity-description").textContent = metrics[metric][2];
   controls.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.metric === metric)));
   $("activity-bars").replaceChildren(...days.map(({ counts }, i) => {
     const bar = document.createElement("button");
@@ -69,8 +68,7 @@ async function load() {
     if (!response.ok) throw new Error();
     const data = await response.json();
     today = data.today;
-    since = data.since;
-    if (since === null) {
+    if (data.since === null) {
       $("activity-status").textContent = "Waiting for the first room event.";
       return;
     }

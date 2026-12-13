@@ -204,7 +204,7 @@ dd {
   gap: 1em;
   margin-top: 1em;
 }
-.charts article {
+.charts article, .room-activity {
   padding: 0.75em;
   border: thin solid var(--l);
   border-radius: 0.375em;
@@ -575,21 +575,60 @@ input:disabled {
 }
 
 /* rooms (/rooms) */
-.rooms-front form {
-  max-width: 29em;
-  margin-top: 0.875em;
-}
 .rooms-front h1 + p {
   margin-top: 0.75em;
 }
-.rooms-front .room-create {
-  display: inline-block;
-  border-radius: 0.375em;
-  background: var(--a);
-  color: var(--b);
-  font-weight: 650;
+.room-entry-actions {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 32rem;
+  margin-top: 1rem;
+}
+.room-create-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr));
+  gap: 0.5rem;
+}
+.room-create-actions a, #front-room-join {
+  border: 1px solid var(--l);
+  border-radius: 0.5rem;
+  min-height: 2.75rem;
+}
+.room-create-actions a {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.8rem;
+  background: var(--c);
+  color: var(--f);
+  font-size: 0.9375rem;
+  font-weight: 600;
   text-decoration: none;
-  padding: 0.5em 0.875em;
+}
+.room-create-actions a span, #front-room-join button { color: var(--a); }
+.room-create-actions a:hover, #front-room-join:focus-within { border-color: var(--a); }
+#front-room-join {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.2rem 0.25rem 0.2rem 0.8rem;
+}
+#front-room-join > span { color: var(--m); font-family: ui-monospace, monospace; }
+#front-room-name {
+  flex: 1;
+  min-width: 0;
+  padding: 0.45rem 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--f);
+}
+#front-room-join button {
+  width: auto;
+  margin: 0;
+  padding: 0.4rem 1rem;
+  font-weight: 600;
 }
 @media (max-width: 36em) {
   .pow-row {
@@ -601,10 +640,10 @@ input:disabled {
   }
 }
 
-.room-activity { padding-block: 1.35em; }
+.room-activity { margin-top: 1em; }
 .activity-heading, .activity-reading, .activity-dates, .activity-controls { display: flex; align-items: baseline; gap: .75rem; }
 .activity-heading { justify-content: space-between; flex-wrap: wrap; gap: .25rem .75rem; }
-.activity-heading h2 { margin: 0; }
+.activity-heading h3 { margin: 0; font-size: 1em; }
 .activity-heading span, .activity-reading span, .activity-dates, .activity-scale { color: var(--m); font-size: .8rem; font-variant-numeric: tabular-nums; }
 .activity-controls { margin: .8rem 0; gap: .25rem; }
 .activity-controls button, #activity-retry { width: auto; margin: 0; padding: .35rem .65rem; color: var(--m); background: transparent; border: 1px solid transparent; border-radius: .35rem; font: 600 .85rem system-ui,sans-serif; cursor: pointer; }
