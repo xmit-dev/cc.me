@@ -74,6 +74,8 @@ mod storage {
         if hex_decode(&token_hash)?.len() != 32 {
             return Err(fail("invalid_token_hash", "Expected a hex SHA-256 digest"));
         }
+        let today = utc_day(ctx.clock()?);
+        start_room_activity(ctx, today)?;
         Settings::set(ctx, &"service-token".to_owned(), &token_hash)
     }
 
@@ -139,6 +141,8 @@ mod storage {
         next: u32,
         event: u32,
         purged: u32,
+        #[flower(default)]
+        activity_day: Option<u32>,
     }
 
     #[derive(FlowerType)]
@@ -195,6 +199,116 @@ mod storage {
 
     #[collection(name = "room_events", key = (String, u32), value = RoomEvent)]
     pub struct RoomEvents;
+
+    const ACTIVITY_DAYS: u32 = 30;
+    const DAY_MS: u64 = 86_400_000;
+    const ACTIVITY_START: &str = "room-activity-start-day";
+
+    #[derive(Default, FlowerType)]
+    pub struct ActivityDay {
+        pub day: u32,
+        pub active_rooms: u64,
+        pub messages: u64,
+        pub events: u64,
+    }
+
+    #[derive(FlowerType)]
+    pub struct ActivityWindow {
+        pub today: u32,
+        pub since: Option<u32>,
+        pub days: Vec<ActivityDay>,
+    }
+
+    // A bounded ring contains site-wide totals only. Empty, observed days are
+    // returned as zero. Dates before collection began are omitted.
+    #[collection(name = "room_activity_days", key = u32, value = ActivityDay)]
+    pub struct ActivityDays;
+
+    fn utc_day(milliseconds: f64) -> u32 {
+        (milliseconds as u64 / DAY_MS) as u32
+    }
+
+    fn start_room_activity(ctx: &mut MutationCtx<'_, '_>, day: u32) -> Result<()> {
+        let key = ACTIVITY_START.to_owned();
+        if Settings::get(ctx, &key)?.is_none() {
+            Settings::set(ctx, &key, &day.to_string())?;
+        }
+        Ok(())
+    }
+
+    #[query(http)]
+    pub fn room_activity(ctx: &mut QueryCtx<'_, '_>) -> Result<ActivityWindow> {
+        let today = utc_day(ctx.clock()?);
+        let since = Settings::get(ctx, &ACTIVITY_START.to_owned())?
+            .map(|value| {
+                value
+                    .parse::<u32>()
+                    .map_err(|_| fail("invalid_day", "Invalid collection start"))
+            })
+            .transpose()?;
+        let mut days = Vec::new();
+        if let Some(since) = since {
+            for day in since.max(today.saturating_sub(ACTIVITY_DAYS - 1))..=today {
+                let counts = ActivityDays::get(ctx, &(day % ACTIVITY_DAYS))?
+                    .filter(|counts| counts.day == day)
+                    .unwrap_or(ActivityDay {
+                        day,
+                        ..Default::default()
+                    });
+                days.push(counts);
+            }
+        }
+        Ok(ActivityWindow { today, since, days })
+    }
+
+    fn count_room_event(
+        ctx: &mut MutationCtx<'_, '_>,
+        room: &str,
+        meta: &mut Room,
+        posted: bool,
+    ) -> Result<()> {
+        let day = utc_day(ctx.clock()?);
+        let slot = day % ACTIVITY_DAYS;
+        let mut counts = match ActivityDays::get(ctx, &slot)? {
+            Some(counts) if counts.day == day => counts,
+            _ => {
+                start_room_activity(ctx, day)?;
+                ActivityDay {
+                    day,
+                    ..Default::default()
+                }
+            }
+        };
+        if meta.activity_day != Some(day) {
+            counts.active_rooms += 1;
+            meta.activity_day = Some(day);
+            Timers::at(
+                ctx,
+                &format!("activity-{room}"),
+                (u64::from(day) + 1) * DAY_MS,
+                &FORGET_ACTIVITY_DAY,
+                &ForgetActivityDayArgs {
+                    room: room.to_owned(),
+                    day,
+                },
+            )?;
+        }
+        counts.events += 1;
+        counts.messages += u64::from(posted);
+        ActivityDays::set(ctx, &slot, &counts)
+    }
+
+    // The deduplication marker only needs to live until the next UTC day.
+    #[mutation]
+    fn forget_activity_day(ctx: &mut MutationCtx<'_, '_>, room: String, day: u32) -> Result<()> {
+        if let Some(mut meta) = Rooms::get(ctx, &room)?
+            && meta.activity_day == Some(day)
+        {
+            meta.activity_day = None;
+            Rooms::set(ctx, &room, &meta)?;
+        }
+        Ok(())
+    }
 
     #[query(http)]
     pub fn room_history(
@@ -271,7 +385,37 @@ mod storage {
         kind: String,
         data: Option<String>,
     ) -> Result<()> {
+        if kind == "wipe" && room.starts_with("mod/") {
+            return Err(fail(
+                "admin_required",
+                "An admin session is required to clear this room",
+            ));
+        }
         write_room(ctx, room, kind.as_str(), data, None)
+    }
+
+    // The gateway verified the admin against these exact records. Check both
+    // versions in the deletion transaction so demotion or expiry wins the race.
+    #[mutation(http)]
+    pub fn room_wipe_moderated(
+        ctx: &mut MutationCtx<'_, '_>,
+        room: String,
+        policy_version: String,
+        session_key: String,
+        session_version: String,
+    ) -> Result<bool> {
+        let now = ctx.clock()?;
+        if !session_key.starts_with(&format!("room-session:{room}:"))
+            || !Records::get(ctx, &format!("room-policy:{room}"))?
+                .is_some_and(|p| p.version == policy_version)
+            || !Records::get(ctx, &session_key)?.is_some_and(|s| {
+                s.version == session_version && s.expires.is_some_and(|expiry| expiry > now)
+            })
+        {
+            return Ok(false);
+        }
+        write_room(ctx, format!("mod/{room}"), "wipe", None, None)?;
+        Ok(true)
     }
 
     #[mutation(http)]
@@ -430,6 +574,7 @@ mod storage {
         event: RoomEvent,
     ) -> Result<()> {
         let index = event.index;
+        count_room_event(ctx, &room, &mut meta, event.posted.is_some())?;
         meta.event = advance(meta.event)?;
         Rooms::set(ctx, &room, &meta)?;
         let slot = index % ROOM_RELAY_WINDOW;

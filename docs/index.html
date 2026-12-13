@@ -38,7 +38,7 @@
       <section class="intro rooms-front">
         <h1>Rooms</h1>
         <p>Share files, chat, and make voice or video calls from your browser. Invite people with a link or QR code.</p>
-        <p><a class="room-create" href="/rooms?create">Create a room →</a> · <a href="/rooms?create=moderated">Create a moderated room</a></p>
+        <p><a class="room-create" href="/rooms?create">Create a room →</a> · <a href="/rooms?create=moderated">Create a moderated room →</a></p>
         <form id="front-room-join" action="/rooms">
           <label class="field"><input id="front-room-name" aria-label="Room name" placeholder="Room name" required /></label>
           <button type="submit">Join named room</button>
@@ -55,6 +55,30 @@
           });
         </script>
       </section>
+
+      <section id="room-activity" class="room-activity" aria-labelledby="room-activity-title">
+        <div class="activity-heading">
+          <h2 id="room-activity-title">Room activity</h2>
+          <span>Last 30 days · UTC</span>
+        </div>
+        <div class="activity-controls" role="group" aria-label="Room activity metric">
+          <button type="button" data-metric="active_rooms" aria-pressed="true" disabled>Active rooms</button>
+          <button type="button" data-metric="messages" aria-pressed="false" disabled>Messages</button>
+          <button type="button" data-metric="events" aria-pressed="false" disabled>Events</button>
+        </div>
+        <div id="activity-chart" hidden>
+          <div class="activity-reading"><strong id="activity-value"></strong><span id="activity-date"></span></div>
+          <div class="activity-plot">
+            <div class="activity-scale" aria-hidden="true"><span id="activity-max"></span><span>0</span></div>
+            <div id="activity-bars" role="group" aria-label="Daily room activity"></div>
+          </div>
+          <div class="activity-dates" aria-hidden="true"><span id="activity-first"></span><span id="activity-last"></span></div>
+        </div>
+        <p id="activity-description"></p>
+        <p id="activity-status" role="status">Loading room activity…</p>
+        <button type="button" id="activity-retry" hidden>Retry</button>
+      </section>
+      <script type="module" src="/rooms/activity.js"></script>
 
       <div class="cols">
         <section>

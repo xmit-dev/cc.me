@@ -117,6 +117,11 @@ enum Incoming {
 pub(super) fn routes<S: Clone + Send + Sync + 'static>(db: Store) -> Router<S> {
     Router::new()
         .route("/rooms", get(page))
+        .route("/rooms/activity", get(activity))
+        .route(
+            "/rooms/activity.js",
+            get(|| async { script(include_str!("../docs/room-activity.js")) }),
+        )
         .route(
             "/rooms/room.css",
             get(|| async {
@@ -207,6 +212,29 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>(db: Store) -> Router<S> {
                     ))
                 }),
         })
+}
+
+#[derive(Deserialize, Serialize)]
+struct ActivityDay {
+    day: u32,
+    active_rooms: u64,
+    messages: u64,
+    events: u64,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ActivityWindow {
+    today: u32,
+    since: Option<u32>,
+    days: Vec<ActivityDay>,
+}
+
+async fn activity(State(service): State<RoomService>) -> super::AppResult<impl IntoResponse> {
+    let window: ActivityWindow = service.db.query("room_activity", &json!({})).await?;
+    Ok((
+        [(header::CACHE_CONTROL, "public, max-age=60")],
+        axum::Json(window),
+    ))
 }
 
 async fn page() -> impl IntoResponse {
@@ -434,7 +462,8 @@ async fn room_socket(
                                 if !send_json(&mut socket, json!({ "reply": request, "applied": applied })).await { break; }
                                 continue;
                             }
-                            Incoming::Wipe if grant.as_ref().is_none_or(|g| g.admin) => ("wipe", None),
+                            Incoming::Wipe if grant.is_none() => ("wipe", None),
+                            Incoming::Wipe => continue,
                             Incoming::History { before } => {
                                 let history: History = db.query("room_history", &json!({ "room": room, "before": before })).await?;
                                 if !send_json(&mut socket, json!({ "history": history.messages, "before": history.before, "older": true })).await { break; }

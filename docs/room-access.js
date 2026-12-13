@@ -18,8 +18,8 @@ function credentialJSON(credential) {
 }
 
 export class RoomAccess {
-  constructor(id, key, setup, title, allow, revoke) {
-    Object.assign(this, { id, key, setup, title, allow, revoke });
+  constructor(id, key, setup, title, allow, revoke, changed) {
+    Object.assign(this, { id, key, setup, title, allow, revoke, changed });
     this.controller = new AbortController();
     $("lobby-title").textContent = title;
     $("lobby-name").value = $("chat-nickname").value;
@@ -126,6 +126,7 @@ export class RoomAccess {
     this.people("waiting-list", pending);
     this.people("member-list", people.filter(p=>p.role!=="waiting"));
     this.signature = signature;
+    this.changed();
   }
   joinEnabled() {
     $("join-lobby").disabled = !this.state || (Boolean(this.state.code) && !$("accept-code").checked) || !$("lobby-name").value.trim();

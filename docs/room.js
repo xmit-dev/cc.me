@@ -154,7 +154,7 @@ async function openRoom() {
           if (room?.chat !== chat) return;
           const empty = !log.childElementCount && !chat.before;
           $("chat-empty").hidden = !empty;
-          $("chat-wipe").hidden = empty || (moderated && !access?.state?.admin);
+          updateWipeButton();
           if (mode === "replace") room.followChat = true;
           if (mode !== "prepend") scrollChat(mode === "replace");
           if (!panels.visible("chat")) {
@@ -213,7 +213,7 @@ async function openRoom() {
         $("chat-log").replaceChildren();
         $("shared-files").replaceChildren();
         $("chat-message").value = "";
-      });
+      }, updateWipeButton);
     } else mount();
   } catch {
     if (opening !== generation) return;
@@ -249,6 +249,10 @@ function renderRtc() {
   completion.refresh();
   room.media.render();
   room.transfers.refresh();
+}
+
+function updateWipeButton() {
+  $("chat-wipe").hidden = !room || !$("chat-empty").hidden || (access && !access.state?.admin);
 }
 
 function renderChat() {
@@ -480,8 +484,15 @@ $("chat-message").onkeydown = event => {
   }
 };
 $("chat-older").onclick = () => room.chat.older();
-$("chat-wipe").onclick = () => {
-  if (confirm("Wipe this room’s saved chat history for everyone?")) room.chat.wipe();
+$("chat-wipe").onclick = async () => {
+  if (!room || (access && !access.state?.admin) || !confirm("Wipe this room’s saved chat history for everyone?")) return;
+  if (!access) return room.chat.wipe();
+  const current = access;
+  try {
+    await current.post("wipe");
+  } catch (error) {
+    if (access === current) status("chat-error", error.message);
+  }
 };
 addEventListener("hashchange", openRoom);
 addEventListener("pagehide", () => {

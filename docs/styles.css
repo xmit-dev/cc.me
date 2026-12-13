@@ -600,3 +600,26 @@ input:disabled {
     width: auto;
   }
 }
+
+.room-activity { padding-block: 1.35em; }
+.activity-heading, .activity-reading, .activity-dates, .activity-controls { display: flex; align-items: baseline; gap: .75rem; }
+.activity-heading { justify-content: space-between; flex-wrap: wrap; gap: .25rem .75rem; }
+.activity-heading h2 { margin: 0; }
+.activity-heading span, .activity-reading span, .activity-dates, .activity-scale { color: var(--m); font-size: .8rem; font-variant-numeric: tabular-nums; }
+.activity-controls { margin: .8rem 0; gap: .25rem; }
+.activity-controls button, #activity-retry { width: auto; margin: 0; padding: .35rem .65rem; color: var(--m); background: transparent; border: 1px solid transparent; border-radius: .35rem; font: 600 .85rem system-ui,sans-serif; cursor: pointer; }
+.activity-controls button[aria-pressed=true] { color: var(--f); background: var(--c); border-color: var(--l); }
+.activity-controls button:hover, #activity-retry { color: var(--a); }
+.activity-reading { margin-block: .4rem; min-height: 1.5rem; }
+.activity-reading strong { font-variant-numeric: tabular-nums; }
+.activity-plot { display: grid; grid-template-columns: max-content 1fr; gap: .5rem; }
+.activity-scale { display: flex; flex-direction: column; justify-content: space-between; align-items: end; min-width: 2ch; font-size: .72rem; }
+#activity-bars { display: grid; grid-template-columns: repeat(30, minmax(0,1fr)); height: 4.75rem; border-block: 1px solid var(--l); }
+#activity-bars button { position: relative; min-width: 0; width: auto; height: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: crosshair; }
+#activity-bars button::after { content: ""; position: absolute; bottom: 0; inset-inline: 15%; height: max(2px,var(--height,0%)); background: var(--a); border-radius: 2px 2px 0 0; opacity: .62; }
+#activity-bars .untracked::after { height: 0; border-bottom: 1px dashed var(--m); background: transparent; }
+#activity-bars .selected { background: var(--c); }
+#activity-bars .selected::after { opacity: 1; }
+.activity-dates { justify-content: space-between; padding-left: 2ch; margin-top: .25rem; }
+#activity-description, #activity-status { margin: .5rem 0 0; max-width: none; font-size: .82rem; }
+#activity-status:empty, #activity-description:empty { display: none; }

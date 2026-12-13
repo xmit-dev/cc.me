@@ -47,11 +47,13 @@ disconnect when the file is offered again. The browser saves checkpoints
 locally for reloads and verifies the saved prefix before appending. Clear a
 completed browser-storage download after saving it to reclaim its disk space.
 
-**Text chat** sits above **Files**. Drag the horizontal divider up or down.
-Drag it to either edge to collapse a panel and drag it back to reopen. With
-the divider focused, ↑/↓ resize, Home/End collapse, and Enter restores the
-default split. Double-click also resets the split. Your browser remembers
-the height. Select **End-to-end encrypted** to see the room’s privacy details.
+**Text chat** and **Files** sit side by side at widths of 900 CSS pixels and
+above, and stack on smaller screens. Drag the divider between them to resize
+or drag it to either edge to collapse a panel. When a camera or display is
+visible, drag the divider below the feeds to give video more or less space.
+Both dividers support arrow keys, Home/End to collapse, and Enter or a
+double-click to reset. The browser remembers the wide and stacked splits
+independently, as well as the video height. Select **End-to-end encrypted** to see the room’s privacy details.
 
 Text chat shows timestamps, nicknames, and a live participant list. Type
 `@` to choose a nickname, or type a nickname prefix and press Tab. Arrow keys
@@ -92,6 +94,18 @@ UDP or TCP at `turn.xmit.dev:3478`. Set `TURN_SECRET` to the cluster coturn
 signing secret to issue short-lived credentials. A local preview can use an
 expiring `TURN_USERNAME` and `TURN_CREDENTIAL` pair.
 
+### Homepage activity
+
+The homepage shows the last 30 UTC days of site-wide active rooms, accepted
+room events, and new text chat posts. Flower updates the totals in the same
+transaction as the event. A room counts once per active day, including
+signaling from a tab that is open but quiet. Messages count when posted.
+Edits, deletions, reaction changes, signaling, and history clears also count
+as events. Direct file transfers, media, and typing stay outside these counts.
+The deduplication marker expires at the UTC day boundary. The public
+`GET /rooms/activity` response contains daily totals and collection dates.
+Dates before counting began have no observations.
+
 ### Encrypted video relay
 
 With `ROOMS_VIDEO_API_KEY` and `ROOMS_VIDEO_API_SECRET` configured, the gateway
@@ -120,6 +134,8 @@ with Playwright Core and Chromium installed. `PLAYWRIGHT_CORE` can select the
 package path and `CHROMIUM_EXECUTABLE` can select the browser binary.
 
 ### Moderated rooms
+
+Anyone in an open room can wipe its text history. In a moderated room, only a signed-in admin can wipe it.
 
 Choose **Create a moderated room** to register the first admin passkey. Share
 the invite after registration. Guests choose a nickname and request admission.

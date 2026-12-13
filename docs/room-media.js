@@ -17,6 +17,33 @@ function icon(name) {
   return svg;
 }
 
+// Size the actual feeds when the stage grows. Prefer larger 16:9 tiles,
+// keeping a short strip horizontally scrollable when many cameras are on.
+const stage = $("video-stage");
+function arrangeFeeds() {
+  const count = stage.childElementCount, width = stage.clientWidth, height = stage.clientHeight;
+  if (!count || !width || !height) return;
+  const gap = 3;
+  let columns = count, rows = 1, tileWidth = 0;
+  if (height < 140 && width / count < 100) {
+    tileWidth = Math.max(100, Math.floor(height * 16 / 9));
+    stage.style.justifyContent = "start";
+  } else {
+    for (let n = 1; n <= count; n++) {
+      const r = Math.ceil(count / n);
+      const availableWidth = (width - gap * (n - 1)) / n;
+      const availableHeight = (height - gap * (r - 1)) / r;
+      const w = Math.min(availableWidth, availableHeight * 16 / 9);
+      if (w > tileWidth) { columns = n; rows = r; tileWidth = w; }
+    }
+    stage.style.justifyContent = "center";
+  }
+  stage.style.gridTemplateColumns = "repeat(" + columns + ", " + Math.max(1, Math.floor(tileWidth)) + "px)";
+  stage.style.gridTemplateRows = "repeat(" + rows + ", minmax(0, 1fr))";
+}
+new ResizeObserver(arrangeFeeds).observe(stage);
+new MutationObserver(arrangeFeeds).observe(stage, { childList: true });
+
 export class RoomMedia {
   audio = new Map();
   video = new Map();
@@ -282,9 +309,6 @@ export class RoomMedia {
     pressed("mute-voice", people[0].muted, people[0].muted ? "Unmute microphone" : "Mute microphone");
     pressed("deafen-voice", this.deafened, this.deafened ? "Undeafen audio" : "Deafen audio");
     pressed("hide-video", !rtc.receiveVideo, rtc.receiveVideo ? "Pause incoming video" : "Resume incoming video");
-    $("hide-video").querySelector(".call-label").textContent = rtc.receiveVideo ? "Hide video" : "Show video";
-    $("mute-voice").querySelector(".call-label").textContent = people[0].muted ? "Unmute" : "Mute";
-    $("deafen-voice").querySelector(".call-label").textContent = this.deafened ? "Undeafen" : "Deafen";
     pressed("toggle-camera", Boolean(rtc.camera), rtc.camera ? "Turn camera off" : "Turn camera on");
     $("mute-voice").disabled = this.pending.has("stream");
     $("toggle-camera").disabled = this.pending.has("camera") || this.pending.has("quality");
@@ -327,14 +351,12 @@ export class RoomMedia {
 
     const broker = rtc.broker;
     const waiting = broker && !broker.identity;
-    $("stage-tools").hidden = !rtc.inCall;
     $("broker-status").textContent = rtc.inCall && waiting ? broker.error || "Connecting encrypted video…" : "";
     $("retry-video").hidden = !(rtc.inCall && broker?.error);
     $("toggle-camera").disabled ||= Boolean(waiting && !rtc.camera);
     $("share-screen").hidden = !navigator.mediaDevices?.getDisplayMedia;
     $("share-screen").disabled = this.pending.has("display") || Boolean(waiting && !rtc.display);
-    $("share-screen").setAttribute("aria-pressed", String(Boolean(rtc.display)));
-    $("share-screen").querySelector("span").textContent = rtc.display ? "Stop sharing" : "Share screen";
+    pressed("share-screen", Boolean(rtc.display), rtc.display ? "Stop sharing screen" : "Share screen");
 
     const feeds = new Map(), participants = new Map();
     for (const p of people.filter(p => p.voice && rtc.inCall)) {

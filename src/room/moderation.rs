@@ -209,6 +209,7 @@ fn new_session(
 #[serde(tag = "op", rename_all = "snake_case")]
 pub(super) enum Command {
     State,
+    Wipe,
     Request {
         label: String,
         accepted: Option<Uuid>,
@@ -299,6 +300,26 @@ async fn access(
             .as_ref()
             .map(|p| p.state(session))
             .unwrap_or(json!({"exists":false})),
+        Command::Wipe => {
+            let prior = prior.as_ref().ok_or_else(denied)?;
+            if !policy.as_ref().is_some_and(|p| p.admin(session)) {
+                return Err(denied());
+            }
+            let applied: bool = db
+                .mutate(
+                    "room_wipe_moderated",
+                    &json!({
+                        "room": room, "policy_version": prior.version,
+                        "session_key": b.key, "session_version": b.record.version
+                    }),
+                )
+                .await
+                .map_err(unavailable)?;
+            if !applied {
+                return Err(conflict());
+            }
+            json!({"ok":true})
+        }
         Command::Register { setup, label } => {
             if !encoded(&label, 1024) {
                 return Err(invalid());
@@ -574,7 +595,6 @@ pub(super) struct Grant {
     room: String,
     session: Session,
     pub(super) epoch: Uuid,
-    pub admin: bool,
 }
 impl Grant {
     pub fn watch_key(&self) -> String {
@@ -615,7 +635,6 @@ async fn socket(
     let grant = Grant {
         room: room.clone(),
         epoch: policy.epoch,
-        admin: policy.admin(&b.session),
         session: b.session,
     };
     Ok(upgrade(svc, format!("mod/{room}"), ws, Some(grant)))
@@ -783,6 +802,33 @@ mod tests {
         )
         .await
         .unwrap();
+        // A member can read the chat but cannot clear it. A wipe must use a
+        // current admin session and publish the same history update as an open room.
+        let chat = format!("mod/{room}");
+        db.mutate::<()>(
+            "room_write",
+            &json!({"room":chat,"kind":"message","data":"ciphertext"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            call(&bc, Command::Wipe).await.unwrap_err().0,
+            StatusCode::FORBIDDEN
+        );
+        assert!(
+            db.mutate::<()>(
+                "room_write",
+                &json!({"room":chat,"kind":"wipe","data":null})
+            )
+            .await
+            .is_err()
+        );
+        let history_args = json!({"room":chat,"before":null});
+        let history = || db.query::<History>("room_history", &history_args);
+        assert_eq!(history().await.unwrap().messages.len(), 1);
+        call(&ac, Command::Wipe).await.unwrap();
+        assert!(history().await.unwrap().messages.is_empty());
+
         let grant = Grant {
             room: room.clone(),
             session: Session {
@@ -791,7 +837,6 @@ mod tests {
                 until: unix_seconds() + 120,
             },
             epoch: policy.epoch,
-            admin: false,
         };
         assert!(grant.valid(&db).await.unwrap());
         call(

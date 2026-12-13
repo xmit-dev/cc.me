@@ -321,8 +321,24 @@ export class RoomChat {
       row.dataset.day = date.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: "numeric" });
     }
     const nickname = document.createElement("strong");
-    nickname.textContent = message[0];
     nickname.className = "nick";
+    nickname.tabIndex = 0;
+    const name = document.createElement("bdi");
+    name.textContent = message[0];
+    nickname.append(name);
+    // Reveal clipped names over the row without changing its height.
+    function revealName() {
+      if (name.scrollWidth <= name.clientWidth) return;
+      nickname.classList.add("expanded");
+      const log = nickname.closest("#chat-log").getBoundingClientRect();
+      const anchor = nickname.getBoundingClientRect();
+      const below = log.bottom - anchor.top;
+      nickname.classList.toggle("above", name.offsetHeight > below && anchor.bottom - log.top > below);
+    }
+    nickname.onfocus = nickname.onpointerenter = revealName;
+    nickname.onblur = nickname.onpointerleave = () => {
+      if (!nickname.matches(":focus, :hover")) nickname.classList.remove("expanded");
+    };
     const body = DOMPurify.sanitize(marked.parse(message[1], { breaks: true }), {
       RETURN_DOM_FRAGMENT: true,
       ALLOWED_TAGS: ["p", "br", "strong", "em", "del", "blockquote", "ul", "ol", "li", "pre", "code", "a", "img", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "table", "thead", "tbody", "tr", "th", "td"],

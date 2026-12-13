@@ -1,62 +1,94 @@
 const $ = id => document.getElementById(id);
 
-export function workspacePanels(changed) {
-  const work = $("workspace");
-  const divider = $("pane-divider");
-  const defaultSize = 60;
-  const storageKey = "cc.me vertical room split";
+// Both dividers keep their handle reachable at either limit.
+function splitter(divider, container, defaultSize, storageKey, update) {
   let size = defaultSize;
   let grabOffset = 0;
+  const vertical = () => divider.getAttribute("aria-orientation") === "vertical";
   function render(value) {
     size = Math.max(0, Math.min(100, Math.round(value)));
-    const collapsed = size === 0 ? "Text chat" : size === 100 ? "Files" : "";
-    $("chat-panel").hidden = size === 0;
-    $("files-panel").hidden = size === 100;
-    work.style.setProperty("--chat-track", size + "fr");
-    work.style.setProperty("--files-track", (100 - size) + "fr");
-    divider.classList.toggle("collapsed", Boolean(collapsed));
-    $("divider-label").textContent = collapsed;
+    divider.classList.toggle("collapsed", size === 0 || size === 100);
     divider.setAttribute("aria-valuenow", size);
-    divider.setAttribute("aria-valuetext", collapsed ? collapsed + " collapsed" : "Text chat " + size + "%");
-    changed();
+    update(size);
   }
   function save() {
-    try { localStorage.setItem(storageKey, String(size)); } catch {}
+    try { localStorage.setItem(storageKey(), String(size)); } catch {}
   }
   function restore() {
     let value = defaultSize;
     try {
-      const saved = localStorage.getItem(storageKey);
+      const saved = localStorage.getItem(storageKey());
       if (saved !== null && /^\d{1,3}$/.test(saved)) value = Number(saved);
     } catch {}
     render(value);
   }
   divider.onpointerdown = event => {
     if (event.button !== 0) return;
-    grabOffset = event.clientY - divider.getBoundingClientRect().top;
+    const rect = divider.getBoundingClientRect();
+    grabOffset = vertical() ? event.clientX - rect.left : event.clientY - rect.top;
     divider.setPointerCapture(event.pointerId);
     document.body.classList.add("resizing");
   };
   divider.onpointermove = event => {
     if (!divider.hasPointerCapture(event.pointerId)) return;
-    const bounds = work.getBoundingClientRect();
-    const available = bounds.height - divider.offsetHeight;
+    const bounds = container.getBoundingClientRect();
+    const x = vertical();
+    const handle = x ? divider.offsetWidth : divider.offsetHeight;
+    const available = (x ? bounds.width : bounds.height) - handle;
     if (available <= 0) return;
-    const position = event.clientY - bounds.top - Math.min(grabOffset, divider.offsetHeight);
-    // Snap the final few pixels to an edge, keeping the handle reachable.
+    const position = (x ? event.clientX - bounds.left : event.clientY - bounds.top) - Math.min(grabOffset, handle);
     render(position <= 12 ? 0 : position >= available - 12 ? 100 : 100 * position / available);
   };
   divider.onlostpointercapture = () => { document.body.classList.remove("resizing"); save(); };
   divider.onkeydown = event => {
-    const next = { ArrowUp: size - 5, ArrowDown: size + 5, Home: 0, End: 100, Enter: defaultSize }[event.key];
+    const less = vertical() ? "ArrowLeft" : "ArrowUp";
+    const more = vertical() ? "ArrowRight" : "ArrowDown";
+    const next = { [less]: size - 5, [more]: size + 5, Home: 0, End: 100, Enter: defaultSize }[event.key];
     if (next === undefined) return;
     event.preventDefault(); render(next); save();
   };
-  divider.ondblclick = () => { render(defaultSize); save(); };
-  const visible = name => name === "chat" ? size > 0 : size < 100;
-  return { restore, visible, open(name) {
-    if (!visible(name)) { render(defaultSize); save(); }
-  }};
+  function reset() { render(defaultSize); save(); }
+  divider.ondblclick = reset;
+  return { restore, reset, get size() { return size; } };
+}
+
+export function workspacePanels(changed) {
+  const layout = $("room-layout"), work = $("workspace");
+  const paneDivider = $("pane-divider"), videoDivider = $("video-divider");
+  const wide = matchMedia("(min-width: 900px)");
+  const pane = splitter(paneDivider, work, 60, () => wide.matches ? "cc.me horizontal room split" : "cc.me vertical room split", size => {
+    const collapsed = size === 0 ? "Text chat" : size === 100 ? "Files" : "";
+    $("chat-panel").hidden = size === 0;
+    $("files-panel").hidden = size === 100;
+    work.style.setProperty("--chat-track", size + "fr");
+    work.style.setProperty("--files-track", (100 - size) + "fr");
+    $("divider-label").textContent = collapsed;
+    paneDivider.setAttribute("aria-valuetext", collapsed ? collapsed + " collapsed" : "Text chat " + size + "%");
+    changed();
+  });
+  const video = splitter(videoDivider, layout, 20, () => "cc.me video height", size => {
+    layout.style.setProperty("--video-track", size + "fr");
+    layout.style.setProperty("--workspace-track", (100 - size) + "fr");
+    layout.dataset.videoSize = size;
+    const label = size === 0 ? "Video feeds" : size === 100 ? "Text chat and Files" : "";
+    $("video-divider-label").textContent = label;
+    videoDivider.setAttribute("aria-valuetext", label ? label + " collapsed" : "Video " + size + "%");
+    changed();
+  });
+  function restorePanes() {
+    paneDivider.setAttribute("aria-orientation", wide.matches ? "vertical" : "horizontal");
+    pane.restore();
+  }
+  wide.addEventListener("change", restorePanes);
+  const visible = name => (video.size < 100 || $("video-stage").hidden) && (name === "chat" ? pane.size > 0 : pane.size < 100);
+  return {
+    restore() { restorePanes(); video.restore(); },
+    visible,
+    open(name) {
+      if (video.size === 100 && !$("video-stage").hidden) video.reset();
+      if (!visible(name)) pane.reset();
+    },
+  };
 }
 
 // @ opens the roster. Tab also completes an unadorned IRC-style nickname prefix.

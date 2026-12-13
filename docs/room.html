@@ -36,6 +36,8 @@
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5.5 5.5"/></symbol>
       <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="7" r="3"/><path d="M2 19v-1a7 7 0 0 1 14 0v1M16 4a3 3 0 0 1 0 6m1 3c3 0 5 2 5 5v1"/></symbol>
       <symbol id="i-display" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="14" rx="2"/><path d="M12 18v3m-4 0h8"/></symbol>
+      <symbol id="i-share-display" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="14" rx="2"/><path d="M12 15V7m-3 3 3-3 3 3m-3 8v3m-4 0h8"/></symbol>
+      <symbol id="i-gallery" viewBox="0 0 24 24"><rect x="3" y="4" width="10" height="16" rx="2"/><rect x="16" y="4" width="5" height="6" rx="1"/><rect x="16" y="14" width="5" height="6" rx="1"/></symbol>
       <symbol id="i-react" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9M7.5 14a5 5 0 0 0 8 1M16 5h6m-3-3v6"/><path d="M8 9.5h.1m5.4 0h.1" stroke-width="2.6"/></symbol>
     </svg>
     <header class="topbar">
@@ -51,13 +53,15 @@
             <button type="button" class="button primary" id="invite-room"><svg class="icon" aria-hidden="true"><use href="#i-invite"/></svg>Invite people</button>
           </div>
           <div class="call" id="call" role="group" aria-label="Voice and video">
-            <button type="button" class="call-join" id="join-voice"><svg class="icon" aria-hidden="true"><use href="#i-headphones"/></svg>Join call</button>
+            <button type="button" class="call-button" id="join-voice" title="Join call" aria-label="Join call"><svg class="icon" aria-hidden="true"><use href="#i-headphones"/></svg></button>
             <div id="call-controls" hidden>
-              <button type="button" class="call-button" id="mute-voice" aria-label="Mute microphone" aria-pressed="false" title="Mute microphone"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg><span class="call-label">Mute</span></button>
-              <button type="button" class="call-button" id="deafen-voice" aria-label="Deafen audio" aria-pressed="false" title="Deafen audio"><svg class="icon" aria-hidden="true"><use href="#i-headphones"/></svg><span class="call-label">Deafen</span></button>
-              <button type="button" class="call-button" id="hide-video" aria-label="Pause incoming video" aria-pressed="false" title="Pause incoming video"><svg class="icon" aria-hidden="true"><use href="#i-display"/></svg><span class="call-label">Hide video</span></button>
-              <button type="button" class="call-button" id="toggle-camera" aria-label="Turn camera on" aria-pressed="false" title="Turn camera on"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span class="call-label">Camera</span></button>
+              <button type="button" class="call-button" id="mute-voice" aria-label="Mute microphone" aria-pressed="false" title="Mute microphone"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg></button>
+              <button type="button" class="call-button" id="deafen-voice" aria-label="Deafen audio" aria-pressed="false" title="Deafen audio"><svg class="icon" aria-hidden="true"><use href="#i-headphones"/></svg></button>
+              <button type="button" class="call-button" id="hide-video" aria-label="Pause incoming video" aria-pressed="false" title="Pause incoming video"><svg class="icon" aria-hidden="true"><use href="#i-display"/></svg></button>
+              <button type="button" class="call-button" id="toggle-camera" aria-label="Turn camera on" aria-pressed="false" title="Turn camera on"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg></button>
               <label class="quality" title="Video quality"><span class="sr-only">Video quality</span><select id="video-quality" aria-label="Video quality"><option value="360">360p</option><option value="720" selected>720p</option><option value="1080">1080p</option></select></label>
+              <button type="button" class="call-button" id="share-screen" title="Share screen" aria-label="Share screen" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-share-display"/></svg></button>
+              <button type="button" class="call-button" id="call-view" title="Call view" aria-label="Call view" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-gallery"/></svg></button>
               <button type="button" class="call-button hangup" id="leave-voice" aria-label="Leave call" title="Leave call"><svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg></button>
             </div>
           </div>
@@ -65,6 +69,7 @@
             <span class="presence"><span id="presence-dot" aria-hidden="true"></span><span id="room-status" role="status">Connecting…</span></span>
             <button type="button" id="reconnect-room" class="text-action" hidden>Reconnect</button>
             <button type="button" class="secure" id="privacy-trigger" popovertarget="privacy-details" title="Room privacy"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>End-to-end encrypted</button>
+            <button type="button" class="text-action" id="manage-room" hidden>Room access</button>
             <aside id="privacy-details" popover="auto" aria-labelledby="privacy-title"><h2 id="privacy-title">Room privacy</h2><p id="room-privacy"></p></aside>
           </div>
         </div>
@@ -81,7 +86,7 @@
           <p>Moderated rooms also require approval from an admin.</p>
         </div>
         <button type="button" class="button primary" id="create-room">Create a room<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
-        <button type="button" class="button" id="create-moderated">Create a moderated room</button>
+        <button type="button" class="button" id="create-moderated">Create a moderated room<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
         <form id="join-room">
           <label for="room-name">Join a named room</label>
           <div class="input-row"><input id="room-name" aria-label="Room name" placeholder="Room name" required /><button class="button" type="submit">Join</button></div>
@@ -102,85 +107,81 @@
         <p class="notice" id="lobby-error" role="alert"></p>
       </section>
       <div id="room" hidden>
-        <div class="workspace-tools" role="group" aria-label="Room controls">
-          <button type="button" id="manage-room" hidden>Room access</button>
-          <div id="stage-tools" hidden>
-            <button type="button" id="share-screen"><svg class="icon" aria-hidden="true"><use href="#i-display"/></svg><span>Share screen</span></button>
-            <button type="button" id="call-view" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>Call view</button>
-          </div>
-        </div>
         <div class="media-notices"><span id="broker-status" role="status"></span><button type="button" id="retry-video" class="text-action" hidden>Retry video</button><p id="media-error" role="status"></p><button type="button" class="text-action" id="play-voice" hidden>Play call audio</button></div>
         <div id="voice-audio" hidden></div>
-        <div id="video-stage" aria-label="Call video" hidden></div>
-        <div class="workspace" id="workspace">
-          <section class="card chat-panel" id="chat-panel" aria-labelledby="chat-title">
-            <div class="panel-heading"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg><h2 id="chat-title">Text chat</h2>
-              <ul id="roster" aria-label="People in the room"></ul>
-              <button type="button" id="chat-wipe" class="icon-button" aria-label="Wipe history" title="Wipe history" hidden disabled><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
-            </div>
-            <p id="chat-error" class="notice" role="status"></p>
-            <button type="button" class="text-action" id="chat-older" hidden>Load earlier messages</button>
-            <div class="chat-stream">
-              <div id="chat-empty"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg><h3>No messages yet</h3><p>Send the first message below.</p></div>
-              <ol id="chat-log" aria-label="Messages" tabindex="0"></ol>
-              <button type="button" class="button" id="chat-latest" hidden>↓ Latest messages</button>
-            </div>
-            <form id="chat-form">
-              <div class="composer-status">
-                <label class="identity" for="chat-nickname">Chat as <span><input id="chat-nickname" aria-label="Nickname" maxlength="80" required /><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></span></label>
-                <span id="chat-status" role="status" aria-atomic="true"></span>
+        <div id="room-layout">
+          <div id="video-stage" aria-label="Call video" hidden></div>
+          <div class="room-divider" id="video-divider" tabindex="0" role="separator" aria-label="Resize video feeds" aria-controls="video-stage workspace" aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="20" title="Drag up or down to resize video. Double-click to reset."><span id="video-divider-label"></span></div>
+          <div class="workspace" id="workspace">
+            <section class="card chat-panel" id="chat-panel" aria-labelledby="chat-title">
+              <div class="panel-heading"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg><h2 id="chat-title">Text chat</h2>
+                <ul id="roster" aria-label="People in the room"></ul>
+                <button type="button" id="chat-wipe" class="icon-button" aria-label="Wipe history" title="Wipe history" hidden disabled><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
               </div>
-              <div class="composer"><div id="nick-options" role="listbox" aria-label="Nickname suggestions" hidden></div><textarea id="chat-message" aria-label="Message" placeholder="Message the room…" aria-autocomplete="list" aria-controls="nick-options" maxlength="5000" rows="1" required></textarea>
-                <button type="submit" id="chat-send" class="button primary" aria-label="Send" title="Send message" disabled><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button></div>
-            </form>
-            <template id="message-actions-template">
-              <div class="message-actions" role="group" aria-label="Message actions">
-                <button type="button" class="icon-button edit-message" aria-label="Edit message" title="Edit message"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></button>
-                <button type="button" class="icon-button delete-message" aria-label="Delete message" title="Delete message"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
+              <p id="chat-error" class="notice" role="status"></p>
+              <button type="button" class="text-action" id="chat-older" hidden>Load earlier messages</button>
+              <div class="chat-stream">
+                <div id="chat-empty"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg><h3>No messages yet</h3><p>Send the first message below.</p></div>
+                <ol id="chat-log" aria-label="Messages" tabindex="0"></ol>
+                <button type="button" class="button" id="chat-latest" hidden>↓ Latest messages</button>
               </div>
-            </template>
-            <template id="message-editor-template">
-              <form class="message-editor">
-                <textarea aria-label="Edit message text" maxlength="5000" rows="2" required></textarea>
-                <strong class="delete-prompt" hidden>Delete this message?</strong>
-                <p class="edit-error" role="status"></p>
-                <div class="edit-buttons"><button type="button" class="button cancel-edit">Cancel</button><button type="submit" class="button primary">Save</button></div>
-              </form>
-            </template>
-          </section>
-
-          <div id="pane-divider" tabindex="0" role="separator" aria-label="Resize Text chat and Files" aria-controls="chat-panel files-panel" aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="60" title="Drag up or down to resize. Double-click to reset."><span id="divider-label"></span><span id="unread" aria-label="Unread messages" hidden></span></div>
-          <section class="card files-panel" id="files-panel" tabindex="-1" aria-labelledby="files-title">
-            <div class="panel-heading"><svg class="icon" aria-hidden="true"><use href="#i-transfer"/></svg><h2 id="files-title">Files</h2>
-              <label class="file-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="file-search" type="search" aria-label="Search files" aria-keyshortcuts="/" placeholder="Search files…" autocomplete="off" /></label>
-            </div>
-            <div class="file-body">
-              <div id="file-filters" role="group" aria-label="File views">
-                <button type="button" data-filter="shared" aria-pressed="true">Shared files <span class="count" id="file-count">0</span></button>
-                <button type="button" data-filter="downloads" aria-pressed="false">Downloads <span class="count" id="download-count" hidden></span></button>
-                <button type="button" data-filter="uploads" aria-pressed="false">Uploads <span class="count" id="upload-count" hidden></span></button>
-              </div>
-              <input type="file" id="share-files" aria-label="Choose files to share" multiple hidden />
-              <input type="file" id="share-folder" aria-label="Choose a folder to share" webkitdirectory multiple hidden />
-              <div class="dropzone" id="dropzone">
-                <div class="drop-copy">
-                  <span><span class="drop-desktop">Drop files or folders</span><span class="drop-touch">Share files or folders</span></span>
-                  <details id="share-picker">
-                    <summary class="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Share</summary>
-                    <div class="share-choices">
-                      <button type="button" id="choose-files"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>Files…</button>
-                      <button type="button" id="choose-folder"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>Folder…</button>
-                    </div>
-                  </details>
+              <form id="chat-form">
+                <div class="composer-status">
+                  <label class="identity" for="chat-nickname">Chat as <span><input id="chat-nickname" aria-label="Nickname" maxlength="80" required /><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></span></label>
+                  <span id="chat-status" role="status" aria-atomic="true"></span>
                 </div>
+                <div class="composer"><div id="nick-options" role="listbox" aria-label="Nickname suggestions" hidden></div><textarea id="chat-message" aria-label="Message" placeholder="Message the room…" aria-autocomplete="list" aria-controls="nick-options" maxlength="5000" rows="1" required></textarea>
+                  <button type="submit" id="chat-send" class="button primary" aria-label="Send" title="Send message" disabled><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button></div>
+              </form>
+              <template id="message-actions-template">
+                <div class="message-actions" role="group" aria-label="Message actions">
+                  <button type="button" class="icon-button edit-message" aria-label="Edit message" title="Edit message"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></button>
+                  <button type="button" class="icon-button delete-message" aria-label="Delete message" title="Delete message"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
+                </div>
+              </template>
+              <template id="message-editor-template">
+                <form class="message-editor">
+                  <textarea aria-label="Edit message text" maxlength="5000" rows="2" required></textarea>
+                  <strong class="delete-prompt" hidden>Delete this message?</strong>
+                  <p class="edit-error" role="status"></p>
+                  <div class="edit-buttons"><button type="button" class="button cancel-edit">Cancel</button><button type="submit" class="button primary">Save</button></div>
+                </form>
+              </template>
+            </section>
+
+            <div class="room-divider" id="pane-divider" tabindex="0" role="separator" aria-label="Resize Text chat and Files" aria-controls="chat-panel files-panel" aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="60" title="Drag to resize Text chat and Files. Double-click to reset."><span id="divider-label"></span><span id="unread" aria-label="Unread messages" hidden></span></div>
+            <section class="card files-panel" id="files-panel" tabindex="-1" aria-labelledby="files-title">
+              <div class="panel-heading"><svg class="icon" aria-hidden="true"><use href="#i-transfer"/></svg><h2 id="files-title">Files</h2>
+                <label class="file-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="file-search" type="search" aria-label="Search files" aria-keyshortcuts="/" placeholder="Search files…" autocomplete="off" /></label>
               </div>
-              <ul id="shared-files" class="file-list" aria-label="Shared files"></ul>
-              <button type="button" id="more-files" class="text-action" hidden>Show more files</button>
-              <p id="no-files"></p>
-              <p id="file-status" class="notice" role="status"></p>
-              <p class="file-note">Keep this tab open while others download your files.</p>
-            </div>
-          </section>
+              <div class="file-body">
+                <div id="file-filters" role="group" aria-label="File views">
+                  <button type="button" data-filter="shared" aria-pressed="true">Shared files <span class="count" id="file-count">0</span></button>
+                  <button type="button" data-filter="downloads" aria-pressed="false">Downloads <span class="count" id="download-count" hidden></span></button>
+                  <button type="button" data-filter="uploads" aria-pressed="false">Uploads <span class="count" id="upload-count" hidden></span></button>
+                </div>
+                <input type="file" id="share-files" aria-label="Choose files to share" multiple hidden />
+                <input type="file" id="share-folder" aria-label="Choose a folder to share" webkitdirectory multiple hidden />
+                <div class="dropzone" id="dropzone">
+                  <div class="drop-copy">
+                    <span><span class="drop-desktop">Drop files or folders</span><span class="drop-touch">Share files or folders</span></span>
+                    <details id="share-picker">
+                      <summary class="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Share</summary>
+                      <div class="share-choices">
+                        <button type="button" id="choose-files"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>Files…</button>
+                        <button type="button" id="choose-folder"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>Folder…</button>
+                      </div>
+                    </details>
+                  </div>
+                </div>
+                <ul id="shared-files" class="file-list" aria-label="Shared files"></ul>
+                <button type="button" id="more-files" class="text-action" hidden>Show more files</button>
+                <p id="no-files"></p>
+                <p id="file-status" class="notice" role="status"></p>
+                <p class="file-note">Keep this tab open while others download your files.</p>
+              </div>
+            </section>
+          </div>
         </div>
         <dialog id="access-dialog" aria-labelledby="access-title">
           <div class="dialog-heading"><h2 id="access-title">Room access</h2><button type="button" class="icon-button" id="close-access" aria-label="Close room access">×</button></div>
