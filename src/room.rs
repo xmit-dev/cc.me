@@ -62,6 +62,7 @@ struct RoomMessage {
 
 #[derive(Deserialize)]
 struct History {
+    title: Option<String>,
     messages: Vec<RoomMessage>,
     before: Option<u32>,
     cursor: u32,
@@ -76,6 +77,7 @@ struct Events {
 
 #[derive(Deserialize)]
 struct RoomEvent {
+    title: Option<String>,
     changed: Option<u32>,
     signal: Option<String>,
     message: Option<RoomMessage>,
@@ -85,6 +87,11 @@ struct RoomEvent {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Incoming {
+    SetTitle {
+        request: uuid::Uuid,
+        previous: Option<String>,
+        data: String,
+    },
     VideoTicket {
         request: String,
         #[serde(default)]
@@ -120,6 +127,10 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>(db: Store) -> Router<S> {
     Router::new()
         .route("/rooms", get(page))
         .route("/rooms/activity", get(activity))
+        .route(
+            "/rooms/title.js",
+            get(|| async { script(include_str!("../docs/room-title.js")) }),
+        )
         .route(
             "/rooms/activity.js",
             get(|| async { script(include_str!("../docs/room-activity.js")) }),
@@ -409,7 +420,7 @@ async fn room_socket(
     let identity = uuid::Uuid::new_v4();
     if !send_json(
         &mut socket,
-        json!({ "videoBroker": broker.is_some(), "history": history.messages, "before": history.before, "iceServers": ice_servers(turn_key.as_deref()) }),
+        json!({ "title": history.title, "videoBroker": broker.is_some(), "history": history.messages, "before": history.before, "iceServers": ice_servers(turn_key.as_deref()) }),
     )
     .await
     {
@@ -442,6 +453,13 @@ async fn room_socket(
                         if let Some(grant) = &grant && !grant.valid(&db).await? { break; }
                         let Ok(message) = serde_json::from_str::<Incoming>(&text) else { break };
                         let (kind, data) = match message {
+                            Incoming::SetTitle { request, previous, data } => {
+                                let applied = if grant.is_none() && encoded(&data, 2048) {
+                                    db.mutate::<bool>("room_set_title", &json!({ "room": room, "previous": previous, "data": data })).await?
+                                } else { false };
+                                if !send_json(&mut socket, json!({ "reply": request, "applied": applied })).await { break; }
+                                continue;
+                            }
                             Incoming::VideoTicket { request, preview } if uuid::Uuid::parse_str(&request).is_ok() => {
                                 let ticket = broker.as_ref().map(|b| b.ticket(&room, grant.as_ref().map(|g| g.epoch), identity, preview));
                                 if !send_json(&mut socket, json!({ "reply": request, "applied": ticket })).await { break; }
@@ -491,7 +509,8 @@ async fn room_socket(
                 if events.reset { break; }
                 cursor = events.cursor;
                 for event in events.events {
-                    let message = if let Some(data) = event.signal { json!({ "sig": data }) }
+                    let message = if let Some(title) = event.title { json!({ "title": title }) }
+                        else if let Some(data) = event.signal { json!({ "sig": data }) }
                         else if let Some(id) = event.changed { json!({ "change": id, "message": event.message }) }
                         else if let Some(message) = event.message { json!({ "message": message }) }
                         else { json!({ "cl": event.wiped }) };
@@ -516,6 +535,49 @@ async fn room_socket(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn room_titles_survive_history_wipes_and_reject_stale_edits() {
+        let Ok(endpoint) = std::env::var("FLOWER_TEST_ENDPOINT") else {
+            return;
+        };
+        let database =
+            std::env::var("FLOWER_TEST_DATABASE").unwrap_or_else(|_| "cc-me-test".into());
+        let db = Store::new(
+            &endpoint,
+            database,
+            std::env::var("FLOWER_CC_ME_TOKEN").ok(),
+        )
+        .unwrap();
+        let room = uuid::Uuid::new_v4().to_string();
+        let title = "e".repeat(80);
+        let initial = json!({ "room": room, "previous": null, "data": title });
+        assert!(db.mutate::<bool>("room_set_title", &initial).await.unwrap());
+        assert!(!db.mutate::<bool>("room_set_title", &initial).await.unwrap());
+        let updates: Events = db
+            .query("room_events", &json!({ "room": room, "after": 0 }))
+            .await
+            .unwrap();
+        assert_eq!(updates.events[0].title.as_ref(), Some(&title));
+        db.mutate::<()>(
+            "room_write",
+            &json!({ "room": room, "kind": "wipe", "data": null }),
+        )
+        .await
+        .unwrap();
+        let history: History = db
+            .query("room_history", &json!({ "room": room, "before": null }))
+            .await
+            .unwrap();
+        assert_eq!(history.title.as_ref(), Some(&title));
+        assert!(history.messages.is_empty());
+        let moderated = json!({ "room": format!("mod/{room}"), "previous": null, "data": title });
+        assert!(
+            !db.mutate::<bool>("room_set_title", &moderated)
+                .await
+                .unwrap()
+        );
+    }
 
     #[tokio::test]
     async fn reactions_are_idempotent_and_independent_of_message_edits() {

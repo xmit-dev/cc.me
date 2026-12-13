@@ -106,6 +106,7 @@ struct Person {
 }
 #[derive(Serialize, Deserialize)]
 struct Policy {
+    title: Option<String>,
     people: Vec<Person>,
     code: Option<String>,
     revision: Option<Uuid>,
@@ -141,7 +142,7 @@ impl Policy {
             .filter(|p| admin && (p.role != Role::Waiting || self.agrees(p)))
             .map(|p| json!({"id":p.id,"label":p.label,"role":p.role}))
             .collect();
-        json!({"exists":true,"me":s.id,"role":role,"stale":stale,"admitted":self.admitted(s),"admin":admin,"people":people,"admins":self.admins(),"code":self.code,"revision":self.revision})
+        json!({"exists":true,"me":s.id,"role":role,"stale":stale,"admitted":self.admitted(s),"admin":admin,"people":people,"title":self.title,"admins":self.admins(),"code":self.code,"revision":self.revision})
     }
 }
 #[derive(Serialize, Deserialize)]
@@ -213,6 +214,10 @@ pub(super) enum Command {
     Request {
         label: String,
         accepted: Option<Uuid>,
+    },
+    SetTitle {
+        previous: Option<String>,
+        data: String,
     },
     SetCode {
         data: Option<String>,
@@ -412,6 +417,7 @@ async fn access(
                     );
                     writes.push(Write::put(&credential_key, None, &id, None).map_err(unavailable)?);
                     let p = policy.get_or_insert_with(|| Policy {
+                        title: None,
                         people: vec![],
                         code: None,
                         revision: None,
@@ -498,6 +504,18 @@ async fn access(
                             elevation: None,
                         });
                     }
+                }
+                Command::SetTitle { previous, data } => {
+                    if !p.admin(session) {
+                        return Err(denied());
+                    }
+                    if p.title != previous {
+                        return Err(conflict());
+                    }
+                    if !encoded(&data, 2048) {
+                        return Err(invalid());
+                    }
+                    p.title = Some(data);
                 }
                 Command::SetCode { data, revision } => {
                     if !p.admin(session) {
@@ -670,6 +688,7 @@ mod tests {
         let guest = Uuid::new_v4();
         let elevation = Uuid::new_v4();
         let policy = Policy {
+            title: None,
             people: vec![Person {
                 id: admin,
                 label: "encrypted".into(),
@@ -716,6 +735,28 @@ mod tests {
             );
             access(State(service.clone()), Path(room.clone()), h, Json(cmd))
         };
+        let set_title = || Command::SetTitle {
+            previous: None,
+            data: "e".repeat(64),
+        };
+        assert_eq!(
+            call(&bc, set_title()).await.unwrap_err().0,
+            StatusCode::FORBIDDEN
+        );
+        call(&ac, set_title()).await.unwrap();
+        assert_eq!(
+            call(&ac, set_title()).await.unwrap_err().0,
+            StatusCode::CONFLICT
+        );
+        let titled: Policy = db
+            .get(&policy_key(&room))
+            .await
+            .unwrap()
+            .unwrap()
+            .decode()
+            .unwrap();
+        assert_eq!(titled.title, Some("e".repeat(64)));
+        assert_eq!(titled.revision, policy.revision);
         let label = "A".repeat(60);
         assert_eq!(
             call(

@@ -143,6 +143,8 @@ mod storage {
         purged: u32,
         #[flower(default)]
         activity_day: Option<u32>,
+        #[flower(default)]
+        title: Option<String>,
     }
 
     #[derive(FlowerType)]
@@ -165,7 +167,7 @@ mod storage {
         pub data: String,
     }
 
-    #[derive(FlowerType)]
+    #[derive(Default, FlowerType)]
     pub struct RoomEvent {
         pub index: u32,
         pub signal: Option<String>,
@@ -175,10 +177,13 @@ mod storage {
         #[flower(default)]
         pub changed: Option<u32>,
         pub wiped: bool,
+        #[flower(default)]
+        pub title: Option<String>,
     }
 
     #[derive(FlowerType)]
     pub struct History {
+        pub title: Option<String>,
         pub messages: Vec<RoomMessage>,
         pub before: Option<u32>,
         pub cursor: u32,
@@ -330,6 +335,7 @@ mod storage {
         }
         messages.reverse();
         Ok(History {
+            title: meta.title,
             messages,
             before: (start > meta.first).then_some(start),
             cursor: meta.event,
@@ -446,6 +452,7 @@ mod storage {
             signal: None,
             message: None,
             wiped: false,
+            title: None,
         };
         match kind {
             "signal" if data.as_ref().is_some_and(|data| data.len() <= 24_000) => {
@@ -480,6 +487,27 @@ mod storage {
             _ => return Err(fail("invalid_room_frame", "Invalid room frame")),
         }
         publish(ctx, room, meta, event)
+    }
+
+    #[mutation(http)]
+    pub fn room_set_title(
+        ctx: &mut MutationCtx<'_, '_>,
+        room: String,
+        previous: Option<String>,
+        data: String,
+    ) -> Result<bool> {
+        let mut meta = Rooms::get(ctx, &room)?.unwrap_or_default();
+        if room.starts_with("mod/") || data.len() > 2048 || meta.title != previous {
+            return Ok(false);
+        }
+        meta.title = Some(data.clone());
+        let event = RoomEvent {
+            index: meta.event,
+            title: Some(data),
+            ..RoomEvent::default()
+        };
+        publish(ctx, room, meta, event)?;
+        Ok(true)
     }
 
     // The gateway derives owner from a private editing token supplied over TLS.
@@ -562,6 +590,7 @@ mod storage {
             posted: None,
             changed: Some(id),
             wiped: false,
+            title: None,
         };
         publish(ctx, room, meta, event)?;
         Ok(true)

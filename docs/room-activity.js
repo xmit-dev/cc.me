@@ -3,7 +3,7 @@ const controls = [...document.querySelectorAll(".activity-controls button")];
 const metrics = {
   active_rooms: ["active room", "active rooms", "Each room with an accepted event counts once per UTC day."],
   messages: ["message", "messages", "New encrypted text chat posts. Edits and deletions leave the original count intact."],
-  events: ["event", "events", "Accepted signaling frames, text posts, edits, deletions, reaction changes, and history clears."],
+  events: ["event", "events", "Accepted signaling frames, text posts, edits, deletions, reaction changes, open-room title changes, and history clears."],
 };
 const number = new Intl.NumberFormat();
 const format = options => new Intl.DateTimeFormat(undefined, { ...options, timeZone: "UTC" });

@@ -43,10 +43,10 @@ function mediaPanes(id) {
   return { root, screen, people, divider, grid: people.firstElementChild, picker: screen.querySelector("select") };
 }
 
-// Touch has no hover. A first tap reveals the tile controls, a second opens it.
+// Touch has no hover. A first tap reveals controls, and a second tap can pin the participant.
 document.addEventListener("click", event => {
   const previous = document.querySelector("[data-touch-actions]");
-  const tile = event.target.closest?.(".video-tile, .focused-feed");
+  const tile = event.target.closest?.(".video-tile");
   if (previous !== tile) previous?.removeAttribute("data-touch-actions");
   if (!tile || previous === tile || event.detail === 0 || event.target.closest(".add-reaction") ||
       !(event.pointerType === "touch" || matchMedia("(hover: none)").matches)) return;
@@ -77,6 +77,12 @@ const stage = stageView.grid;
 function arrangeFeeds() {
   const count = stage.childElementCount, width = stage.clientWidth, height = stage.clientHeight;
   if (!count || !width || !height) return;
+  if (stage.hasAttribute("data-pinned")) {
+    stage.style.justifyContent = "stretch";
+    stage.style.gridTemplateColumns = count > 1 ? "minmax(0, 3fr) minmax(0, 1fr)" : "minmax(0, 1fr)";
+    stage.style.gridTemplateRows = "repeat(" + Math.max(1, count - 1) + ", minmax(0, 1fr))";
+    return;
+  }
   const gap = 3;
   let columns = count, rows = 1, tileWidth = 0;
   if (height < 140 && width / count < 100) {
@@ -96,7 +102,7 @@ function arrangeFeeds() {
   stage.style.gridTemplateRows = "repeat(" + rows + ", minmax(0, 1fr))";
 }
 new ResizeObserver(arrangeFeeds).observe(stage);
-new MutationObserver(arrangeFeeds).observe(stage, { childList: true });
+new MutationObserver(arrangeFeeds).observe(stage, { childList: true, attributeFilter: ["data-pinned"] });
 
 export class RoomMedia {
   audio = new Map();
@@ -116,33 +122,24 @@ export class RoomMedia {
       if (Object.hasOwn(qualityOptions, saved)) this.quality = saved;
     } catch {}
     $("video-quality").value = this.quality;
-    for (const id of ["video-dialog", "call-dialog"]) {
-      const dialog = $(id);
-      const outside = event => {
-        const rect = dialog.getBoundingClientRect();
-        return event.target === dialog && (event.clientX < rect.left || event.clientX >= rect.right ||
-          event.clientY < rect.top || event.clientY >= rect.bottom);
-      };
-      let backdropDown = false;
-      dialog.onpointerdown = event => { backdropDown = outside(event); };
-      dialog.onclick = event => { if (backdropDown && outside(event)) dialog.close(); backdropDown = false; };
-    }
-    for (const picker of [stageView.picker, callView.picker, $("focus-screen-picker")]) {
+    const dialog = $("call-dialog");
+    const outside = event => {
+      const rect = dialog.getBoundingClientRect();
+      return event.target === dialog && (event.clientX < rect.left || event.clientX >= rect.right ||
+        event.clientY < rect.top || event.clientY >= rect.bottom);
+    };
+    let backdropDown = false;
+    dialog.onpointerdown = event => { backdropDown = outside(event); };
+    dialog.onclick = event => { if (backdropDown && outside(event)) dialog.close(); backdropDown = false; };
+    for (const picker of [stageView.picker, callView.picker]) {
       picker.onchange = () => { this.selectedScreen = picker.value; this.render(); };
     }
     $("call-view").onclick = () => { $("call-dialog").showModal(); this.render(); };
     $("call-dialog").onclose = () => this.syncTiles(this.gallery, callView, new Map(), new Map());
     $("close-call-view").onclick = () => $("call-dialog").close();
-    for (const layout of ["speaker", "gallery"]) $(layout + "-layout").onclick = () => { this.layout = layout; this.render(); };
+    for (const layout of ["speaker", "gallery"]) $(layout + "-layout").onclick = () => { this.pinned = null; this.layout = layout; this.render(); };
     $("share-screen").onclick = () => this.shareDisplay();
     $("retry-video").onclick = () => rtc.broker?.join();
-    $("close-video").onclick = () => $("video-dialog").close();
-    $("video-dialog").onclose = () => {
-      $("focus-video").srcObject = null;
-      $("focus-reactions").replaceChildren();
-      this.focused = null;
-    };
-    $("focus-react").replaceChildren(reactionButton("React to this video", emoji => this.sendReaction(this.focused, emoji)));
     rtc.onVideoReaction = (target, emoji, nickname) => this.showReaction(target, emoji, nickname);
     $("media-error").textContent = "";
   }
@@ -255,7 +252,6 @@ export class RoomMedia {
     const emoji = emojiValue(value);
     if (!this.rtc.inCall || !emoji) return;
     const overlays = [this.video.get(id), this.gallery.get(id)].filter(Boolean).map(tile => tile.querySelector(".video-reactions"));
-    if (this.focused === id) overlays.push($("focus-reactions"));
     for (const overlay of overlays) {
       const badge = document.createElement("span");
       const glyph = document.createElement("b");
@@ -331,7 +327,8 @@ export class RoomMedia {
     this.rtc.broker?.leave();
     clearTimeout(this.speakerTimer);
     this.lead = null;
-    $("video-dialog").close(); $("call-dialog").close();
+    this.pinned = null;
+    $("call-dialog").close();
     for (const stream of [this.rtc.stream, this.rtc.camera, this.rtc.display]) stream?.getTracks().forEach(track => track.stop());
     this.rtc.stream = this.rtc.camera = this.rtc.display = null;
     this.deafened = false;
@@ -442,31 +439,16 @@ export class RoomMedia {
       }
     }
     if (!screens.has(this.selectedScreen)) this.selectedScreen = screens.keys().next().value;
+    if (!participants.has(this.pinned)) this.pinned = null;
+    stage.toggleAttribute("data-pinned", cameras.has(this.pinned));
     this.syncTiles(this.video, stageView, cameras, screens);
     stageView.root.hidden = !cameras.size && !screens.size;
-    if (this.focused) {
-      const isScreen = this.focused.startsWith("screen/");
-      if (isScreen && this.selectedScreen && this.focused !== this.selectedScreen) {
-        this.focused = this.selectedScreen;
-        $("focus-reactions").replaceChildren();
-      }
-      const feed = screens.get(this.focused) || cameras.get(this.focused);
-      const picker = $("focus-screen-picker");
-      if (isScreen) syncScreenPicker(picker, screens, this.selectedScreen);
-      else picker.hidden = true;
-      if (!feed) $("video-dialog").close();
-      else {
-        const video = $("focus-video");
-        if (video.srcObject !== feed.stream) video.srcObject = feed.stream;
-        $("video-title").textContent = isScreen && !picker.hidden ? "Shared screen" : feed.label;
-      }
-    }
     if (!$("call-dialog").open) return;
     const grid = $("call-grid");
-    grid.dataset.layout = this.layout;
+    grid.dataset.layout = this.pinned ? "speaker" : this.layout;
     grid.style.setProperty("--call-rows", Math.max(1, participants.size - 1));
     grid.dataset.count = Math.min(participants.size, 5);
-    for (const layout of ["gallery", "speaker"]) $(layout + "-layout").setAttribute("aria-pressed", String(layout === this.layout));
+    for (const layout of ["gallery", "speaker"]) $(layout + "-layout").setAttribute("aria-pressed", String(!this.pinned && layout === this.layout));
     this.syncTiles(this.gallery, callView, participants, screens);
     // Keep the last speaker through silence. In a tie, keep the current speaker.
     const talking = [...participants.keys()].filter(id => participants.get(id).talking);
@@ -479,7 +461,7 @@ export class RoomMedia {
       if (now - this.switched >= 900) { this.lead = next; this.switched = now; }
       else this.speakerTimer = setTimeout(() => this.render(), 910 - (now - this.switched));
     }
-    for (const [id, tile] of this.gallery) tile.classList.toggle("lead", id === this.lead);
+    for (const [id, tile] of this.gallery) tile.classList.toggle("lead", id === (this.pinned || this.lead));
   }
 
   syncTiles(tiles, view, people, screens) {
@@ -500,16 +482,20 @@ export class RoomMedia {
       if (!tile) {
         tile = document.createElement("div");
         tile.className = "video-tile";
-        tile.innerHTML = '<button type="button" class="video-open"><video autoplay playsinline muted></video><span class="call-avatar" aria-hidden="true"></span><span class="video-caption"></span></button><div class="video-reactions" role="status"></div>';
-        tile.querySelector(".video-open").onclick = () => {
-          const video = tile.querySelector("video");
-          if (!video.srcObject) return;
-          this.focused = id;
-          $("focus-video").srcObject = video.srcObject;
-          $("video-title").textContent = tile.querySelector(".video-caption").textContent;
-          $("video-dialog").showModal();
-          this.render();
-        };
+        const face = document.createElement(feed.screen ? "div" : "button");
+        face.className = "video-face";
+        face.innerHTML = '<video autoplay playsinline muted></video><span class="call-avatar" aria-hidden="true"></span><span class="video-caption"></span>';
+        if (!feed.screen) {
+          face.type = "button";
+          const pin = icon("pin");
+          pin.classList.add("pin-mark");
+          face.append(pin);
+          face.onclick = () => { this.pinned = this.pinned === id ? null : id; this.render(); };
+        }
+        const reactions = document.createElement("div");
+        reactions.className = "video-reactions";
+        reactions.setAttribute("role", "status");
+        tile.append(face, reactions);
         tile.append(reactionButton("React to video", emoji => this.sendReaction(id, emoji)));
         (feed.screen ? view.screen : view.grid).append(tile); tiles.set(id, tile);
       }
@@ -523,9 +509,14 @@ export class RoomMedia {
       avatar.hidden = Boolean(feed.stream);
       avatar.textContent = Array.from(feed.name)[0]?.toLocaleUpperCase() || "?";
       tile.querySelector(".video-caption").textContent = feed.label;
-      const enlarge = tile.querySelector(".video-open");
-      enlarge.disabled = !feed.stream;
-      enlarge.setAttribute("aria-label", feed.stream ? "Enlarge " + feed.label + " video" : feed.name);
+      if (!feed.screen) {
+        const pinned = id === this.pinned;
+        tile.classList.toggle("pinned", pinned);
+        const button = tile.querySelector(".video-face");
+        button.setAttribute("aria-pressed", String(pinned));
+        button.setAttribute("aria-label", "Pin " + feed.name);
+        button.title = (pinned ? "Unpin " : "Pin ") + feed.name;
+      }
       player.setAttribute("aria-label", feed.label + (feed.screen ? "" : " camera"));
       const react = tile.querySelector(".add-reaction");
       react.hidden = !feed.stream && id !== "local";

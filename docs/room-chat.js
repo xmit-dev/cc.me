@@ -65,6 +65,7 @@ export class RoomChat {
         const message = JSON.parse(data);
         if (typeof message.videoBroker === "boolean") this.videoBroker = message.videoBroker;
         if (Array.isArray(message.iceServers)) this.events.ice(message.iceServers);
+        if (Object.hasOwn(message, "title")) await this.events.title(message.title);
         if (Array.isArray(message.history)) {
           this.before = message.before;
           this.loading = false;
@@ -148,14 +149,14 @@ export class RoomChat {
   }
 
   mutate(frame, failure) {
-    if (!this.ready || this.socket?.readyState !== WebSocket.OPEN) throw new Error("Reconnect to change this message.");
+    if (!this.ready || this.socket?.readyState !== WebSocket.OPEN) throw new Error("Reconnect to make changes.");
     const request = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       const finish = applied => {
         this.pending.delete(request);
         clearTimeout(timer);
         if (applied) resolve(applied);
-        else reject(new Error(applied === false ? failure : "Could not confirm this change. Check the message before retrying."));
+        else reject(new Error(applied === false ? failure : "Could not confirm this change. Check before retrying."));
       };
       const timer = setTimeout(() => finish(null), 12_000);
       this.pending.set(request, finish);

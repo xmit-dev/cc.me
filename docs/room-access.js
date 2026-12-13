@@ -139,7 +139,7 @@ export class RoomAccess {
     this.people("waiting-list", pending);
     this.people("member-list", people.filter(p=>p.role!=="waiting"));
     this.signature = signature;
-    this.changed();
+    await this.changed(state);
   }
   enableSound() {
     try {

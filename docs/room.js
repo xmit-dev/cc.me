@@ -2,6 +2,7 @@ import { droppedFiles, pickedFiles } from "./folders.js";
 import { workspacePanels, nicknameCompletion } from "./workspace.js";
 import { VideoBroker } from "./broker.js";
 import { RoomMedia } from "./media.js";
+import { RoomTitle } from "./title.js";
 import { RoomAccess } from "./access.js";
 import { closeReactions } from "./reactions.js";
 import { Transfers } from "./transfers.js";
@@ -15,6 +16,7 @@ const nicknameList = new Intl.ListFormat("en", { type: "conjunction" });
 let unread = 0;
 let room;
 let access;
+let roomTitleEditor;
 let creatingModerated;
 let opening = 0;
 history.scrollRestoration = "manual";
@@ -119,6 +121,8 @@ async function roomTitle(fragment, seed) {
 async function openRoom() {
   const generation = ++opening;
   const fragment = location.hash.slice(1);
+  roomTitleEditor?.close();
+  roomTitleEditor = null;
   access?.close();
   access = null;
   leave();
@@ -133,18 +137,24 @@ async function openRoom() {
     const setup = moderated ? await roomMaterial(seed, "moderated room setup") : null;
     const roomId = moderated ? base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", setup))) : base64url(await roomMaterial(seed, "room identifier"));
     const title = await roomTitle(name, seed);
-    const purposes = moderated ? ["moderated signaling", "moderated chat", "moderation"] : ["signaling", "chat"];
-    const [signalKey, chatKey, accessKey] = await Promise.all(purposes.map(async purpose =>
+    const purposes = moderated ? ["moderated signaling", "moderated chat", "moderated room title", "moderation"] : ["signaling", "chat", "room title"];
+    const [signalKey, chatKey, titleKey, accessKey] = await Promise.all(purposes.map(async purpose =>
       crypto.subtle.importKey("raw", await roomMaterial(seed, purpose), "AES-GCM", false, ["encrypt", "decrypt"]),
     ));
     const videoKey = await roomMaterial(seed, moderated ? "moderated video forwarding" : "video forwarding");
     if (opening !== generation) return;
+    const generated = /^[A-Za-z0-9_-]{43}$/.test(name);
+    const titles = roomTitleEditor = new RoomTitle(titleKey, title, !generated, (previous, data) => {
+      if (moderated) return access.post("set_title", { previous, data });
+      return room.chat.mutate({ type: "set_title", previous, data }, "The title changed. Reopen the editor to edit the current title.");
+    });
     function mount() {
       if (opening !== generation || room) return;
       const files = new Map();
       const chat = new RoomChat(roomId, chatKey, {
         path: moderated ? `/rooms/access/${roomId}/socket` : undefined,
         changed: renderChat,
+        title: data => { if (!moderated) return titles.receive(data); },
         nickname: () => rtc.nickname,
         ice: servers => rtc.setIceServers(servers),
         signal: data => rtc.receive(data),
@@ -169,13 +179,9 @@ async function openRoom() {
       rtc.videoBroker = new VideoBroker(rtc, preview => chat.mutate({ type: "video_ticket", preview }, "Video unavailable."), videoKey);
       rtc.nickname = $("chat-nickname").value.trim() || "Guest";
       room = { rtc, chat, followChat: true, media: new RoomMedia(rtc), transfers: new Transfers(rtc, roomId) };
-      $("room-title").textContent = title;
-      $("room-title").title = title;
-      const generated = /^[A-Za-z0-9_-]{43}$/.test(name);
-      $("channel-hash").hidden = generated;
       $("room-privacy").textContent = moderated ? "The invite contains the encryption key. Admission requires admin approval." : generated
         ? "The invite link is the only key to this room."
-        : "The room name is its only key. Anyone who knows or guesses it can join.";
+        : "The name in the invite link is the encryption key. Anyone who knows or guesses it can join.";
       $("invite-privacy").textContent = moderated ? "This invite contains the room’s encryption key. An admin must approve new members." : generated
         ? "The link and QR code contain the room’s only secret. Anyone with either can join and read saved chat."
         : "The name in this invite is the room’s only secret. Anyone who knows or guesses it can join and read saved chat.";
@@ -213,7 +219,12 @@ async function openRoom() {
         $("chat-log").replaceChildren();
         $("shared-files").replaceChildren();
         $("chat-message").value = "";
-      }, updateWipeButton);
+      }, async state => {
+        if (titles.closed) return;
+        titles.setEditable(Boolean(state.admin && state.admitted));
+        updateWipeButton();
+        await titles.receive(state.title ?? null);
+      });
     } else mount();
   } catch {
     if (opening !== generation) return;
@@ -258,6 +269,7 @@ function updateWipeButton() {
 function renderChat() {
   if (!room) return;
   const { chat, rtc } = room;
+  if (!access) roomTitleEditor?.setEditable(chat.ready);
   if (chat.ready && !rtc.id) {
     rtc.broker = chat.videoBroker ? rtc.videoBroker : null;
     rtc.connect();
@@ -497,6 +509,7 @@ $("chat-wipe").onclick = async () => {
 addEventListener("hashchange", openRoom);
 addEventListener("pagehide", () => {
   opening++;
+  roomTitleEditor?.close(); roomTitleEditor = null;
   access?.close(); access = null;
   leave();
 });

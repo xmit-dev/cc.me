@@ -82,8 +82,9 @@ call. Screen sharing sends video only.
 **Call view** keeps the participants in a gallery or active-speaker layout.
 Shared screens have their own resizable pane. Choose the presenter from the
 screen dropdown when several people share. The choice follows you between
-the room, Call view, and the enlarged screen, even when the speaker changes. Click a feed to enlarge it. Click outside the enlarged
-view or press Escape to return. Hover or focus a video to react, including your own. On touchscreens, tap once
+the room and Call view, even when the speaker changes. Click a participant to
+pin them in place with the others alongside. Click again to unpin, or choose
+another participant to switch. The pin is local to your browser. Hover or focus a video to react, including your own. On touchscreens, tap once
 to reveal the controls. Reactions travel from the bottom to the top of the feed;
 reduced-motion mode shows them in place.
 Reactions appear briefly on that feed for people watching the call and travel
@@ -146,6 +147,11 @@ package path and `CHROMIUM_EXECUTABLE` can select the browser binary.
 ### Moderated rooms
 
 Anyone in an open room can wipe its text history. In a moderated room, only a signed-in admin can wipe it.
+
+The pencil beside the room heading sets a shared, end-to-end encrypted title.
+The original invite and room key keep working after a title change. Anyone in
+an open room can edit its title. In moderated rooms, admins can edit it and
+people in the lobby can see it. Clearing the title restores the original label.
 
 Choose **Create a moderated room** to register the first admin passkey. Share
 the invite after registration. Guests choose a nickname and request admission.
