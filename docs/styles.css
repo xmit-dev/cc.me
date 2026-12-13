@@ -580,6 +580,7 @@ input:disabled {
 }
 .room-entry-actions {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
   max-width: 32rem;
   margin-top: 1rem;
