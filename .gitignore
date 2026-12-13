@@ -1,6 +1,7 @@
 *.egg-info/
 *.pyc
 /.direnv/
+/.flower/
 /.pgdata/
 /.pgsock/
 /fonts/

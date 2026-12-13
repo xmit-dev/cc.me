@@ -14,9 +14,9 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use cc_me::storage::{MagicLink, StatBucket, Store, unix_seconds};
 use crypto_box::aead::rand_core::{OsRng, TryRngCore};
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, postgres::PgPoolOptions};
 use time::{OffsetDateTime, format_description::well_known::Rfc2822};
 
 const EMAIL_KEY_BYTES: usize = 32;
@@ -66,7 +66,6 @@ fn is_mailer_daemon(sender: &str) -> bool {
 }
 
 struct Config {
-    database_url: String,
     login_from: String,
     echo_from: String,
     host: String,
@@ -77,7 +76,6 @@ struct Config {
 impl Config {
     fn from_env() -> Self {
         Self {
-            database_url: env::var("DATABASE_URL").unwrap_or_default(),
             login_from: env::var("CC_ME_LOGIN_FROM").unwrap_or_else(|_| "hi@cc.me".to_string()),
             echo_from: env::var("CC_ME_ECHO_FROM").unwrap_or_else(|_| "echo@cc.me".to_string()),
             host: env::var("CC_ME_MAIL_HOST").unwrap_or_else(|_| "cc.me".to_string()),
@@ -87,16 +85,6 @@ impl Config {
             // the message to stdout instead, for local testing / bin/hi.
             smtp: env::var("CC_ME_SMTP").unwrap_or_else(|_| "127.0.0.1:10587".to_string()),
         }
-    }
-
-    async fn pool(&self) -> Result<PgPool, Box<dyn Error>> {
-        if self.database_url.is_empty() {
-            return Err("DATABASE_URL is required".into());
-        }
-        Ok(PgPoolOptions::new()
-            .max_connections(1)
-            .connect(&self.database_url)
-            .await?)
     }
 }
 
@@ -175,15 +163,15 @@ async fn handle_login(sender: Option<&str>, config: &Config) -> Result<(), Box<d
     if sender == "<>" || is_mailer_daemon(sender) {
         return Ok(());
     }
-    let pool = config.pool().await?;
-    let link = create_magic_link(&pool, sender, &config.public_url).await?;
+    let store = Store::from_env()?;
+    let link = create_magic_link(&store, sender, &config.public_url).await?;
     let reply = login_reply(sender, &link, config)?;
     submit(&config.login_from, sender, &reply, config)?;
     Ok(())
 }
 
 async fn create_magic_link(
-    pool: &PgPool,
+    store: &Store,
     email: &str,
     public_url: &str,
 ) -> Result<String, Box<dyn Error>> {
@@ -191,26 +179,22 @@ async fn create_magic_link(
         let mut key = [0u8; EMAIL_KEY_BYTES];
         OsRng.unwrap_err().try_fill_bytes(&mut key)?;
         let token = URL_SAFE_NO_PAD.encode(key);
-        let token_hash = Sha256::digest(key).to_vec();
+        let token_hash = URL_SAFE_NO_PAD.encode(Sha256::digest(key));
 
         let mut id = [0u8; EMAIL_LINK_ID_BYTES];
         OsRng.unwrap_err().try_fill_bytes(&mut id)?;
         let id = URL_SAFE_NO_PAD.encode(id);
 
-        let inserted = sqlx::query(
-            r#"
-            INSERT INTO email_login_keys (id, token_hash, email, expires_at)
-            VALUES ($1, $2, lower($3), now() + interval '7 days')
-            ON CONFLICT DO NOTHING
-            "#,
-        )
-        .bind(&id)
-        .bind(token_hash)
-        .bind(email)
-        .execute(pool)
-        .await?;
-
-        if inserted.rows_affected() == 1 {
+        let now = unix_seconds() as i64;
+        let link = MagicLink {
+            id,
+            email: email.to_lowercase(),
+            created_at_unix: now,
+            last_used_at_unix: None,
+            expires_at_unix: now + 7 * 86_400,
+            revoked_at_unix: None,
+        };
+        if store.create_magic_link(&token_hash, &link).await? {
             return Ok(format!(
                 "{}/hi#code={}",
                 public_url.trim_end_matches('/'),
@@ -249,50 +233,24 @@ async fn handle_alias(
     sender: Option<&str>,
     config: &Config,
 ) -> Result<(), Box<dyn Error>> {
-    let pool = config.pool().await?;
-    let owner: Option<String> = sqlx::query_scalar(
-        r#"
-        SELECT email FROM email_aliases
-        WHERE alias = $1 AND (expires_at IS NULL OR expires_at > now())
-        "#,
-    )
-    .bind(alias)
-    .fetch_optional(&pool)
-    .await?;
-
-    // Unknown or expired alias: fail so the MDA bounces the message.
+    let store = Store::from_env()?;
+    let now = unix_seconds() as i64;
+    let owner = store
+        .edit_email_alias(alias, |record| {
+            if record.expires_at_unix.is_some_and(|expiry| expiry <= now) {
+                return false;
+            }
+            record.last_received_at_unix = Some(now);
+            true
+        })
+        .await?;
     let Some(owner) = owner else {
         return Err(format!("no active alias {alias}@{}", config.host).into());
     };
-
-    sqlx::query("UPDATE email_aliases SET last_received_at = now() WHERE alias = $1")
-        .bind(alias)
-        .execute(&pool)
-        .await?;
-
-    forward_message(message, &owner, sender, config)?;
-    record_forward(&pool).await?;
-    Ok(())
-}
-
-/// Bump the "emails forwarded" counter the homepage stats read (kind `f`),
-/// for the current hour and day buckets. Mirrors the server's `stat_counts`.
-async fn record_forward(pool: &PgPool) -> Result<(), Box<dyn Error>> {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
-    for (period, bucket) in [("h", now / 3600), ("d", now / 86_400)] {
-        sqlx::query(
-            r#"
-            INSERT INTO stat_counts (period, kind, bucket, count)
-            VALUES ($1, 'f', $2, 1)
-            ON CONFLICT (period, kind, bucket)
-            DO UPDATE SET count = stat_counts.count + 1
-            "#,
-        )
-        .bind(period)
-        .bind(bucket)
-        .execute(pool)
-        .await?;
-    }
+    forward_message(message, &owner.email, sender, config)?;
+    let mut stats = StatBucket::default();
+    stats.counts.insert("f".to_owned(), 1);
+    store.add_stats(&stats).await?;
     Ok(())
 }
 
@@ -524,7 +482,6 @@ mod tests {
 
     fn config() -> Config {
         Config {
-            database_url: String::new(),
             login_from: "hi@cc.me".to_string(),
             echo_from: "echo@cc.me".to_string(),
             host: "cc.me".to_string(),

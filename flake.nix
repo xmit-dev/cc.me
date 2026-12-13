@@ -19,6 +19,7 @@
           overlays = [ (import rust-overlay) ];
         };
         rustToolchain = pkgs.rust-bin.stable.latest.default.override {
+          targets = [ "wasm32-unknown-unknown" ];
           extensions = [
             "clippy"
             "rustfmt"
@@ -28,8 +29,16 @@
         commonArgs = {
           pname = "cc-me";
           version = "0.1.0";
-          src = craneLib.cleanCargoSource ./.;
+          src = pkgs.lib.cleanSourceWith {
+            src = ./.;
+            filter = path: type:
+              pkgs.lib.hasPrefix (toString ./docs + "/") path
+              || path == toString ./docs
+              || craneLib.filterCargoSources path type;
+          };
           strictDeps = true;
+          nativeBuildInputs = [ pkgs.pkg-config ];
+          buildInputs = [ pkgs.openssl ];
         };
         cargoArtifacts = craneLib.buildDepsOnly commonArgs;
         cc-me = craneLib.buildPackage (commonArgs // {
@@ -66,7 +75,8 @@
             rustToolchain
             pkgs.cargo-llvm-cov
             pkgs.cargo-watch
-            pkgs.postgresql
+            pkgs.openssl
+            pkgs.pkg-config
             pkgs.process-compose
             pkgs.nodejs
             pkgs.bun

@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Import the current cc.me PostgreSQL schema into an unused Flower database."""
+
+import base64
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+from collections import defaultdict
+
+
+SQL = """
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SELECT json_build_array('callback', id, target) FROM aliases ORDER BY id;
+SELECT json_build_array('email-alias', alias, email,
+  extract(epoch FROM last_received_at)::bigint, extract(epoch FROM expires_at)::bigint)
+  FROM email_aliases ORDER BY alias;
+SELECT json_build_array('email-link', id, encode(token_hash, 'hex'), email,
+  extract(epoch FROM created_at)::bigint, extract(epoch FROM last_used_at)::bigint,
+  extract(epoch FROM expires_at)::bigint, extract(epoch FROM revoked_at)::bigint)
+  FROM email_login_keys ORDER BY id;
+SELECT json_build_array('library', id, count) FROM library_resources ORDER BY id;
+SELECT json_build_array('lease', resource_id, id, position,
+  floor(extract(epoch FROM expires_at) * 1000)::bigint)
+  FROM library_leases WHERE expires_at > now() ORDER BY resource_id, position;
+SELECT json_build_array('secret', id, encode(ciphertext, 'hex'), auto_destroy,
+  extract(epoch FROM created_at)::bigint, extract(epoch FROM expires_at)::bigint)
+  FROM secrets WHERE expires_at > now() ORDER BY id;
+SELECT json_build_array('inbox', inbox_key, id, encode(sealed, 'hex'),
+  floor(extract(epoch FROM created_at) * 1000000)::bigint,
+  floor(extract(epoch FROM lease_until) * 1000)::bigint)
+  FROM inbox_messages ORDER BY inbox_key, created_at, id;
+SELECT json_build_array('stat', period, kind, bucket, count) FROM stat_counts
+  WHERE (period = 'h' AND bucket >= floor(extract(epoch FROM now()) / 3600) - 47)
+     OR (period = 'd' AND bucket >= floor(extract(epoch FROM now()) / 86400) - 29);
+SELECT json_build_array('unique', period, bucket, encode(bits, 'hex')) FROM stat_uniques
+  WHERE kind = 'i' AND (
+     (period = 'h' AND bucket >= floor(extract(epoch FROM now()) / 3600) - 47)
+     OR (period = 'd' AND bucket >= floor(extract(epoch FROM now()) / 86400) - 29));
+COMMIT;
+"""
+
+
+def b64(data):
+    return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+
+def version(key):
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"cc.me Postgres import v1/{key}"))
+
+
+class Importer:
+    def __init__(self):
+        self.endpoint = os.environ["FLOWER_ENDPOINT"].rstrip("/")
+        self.database = os.environ["FLOWER_DATABASE"]
+        self.token = os.environ["FLOWER_CC_ME_TOKEN"]
+        self.batch = []
+        self.size = 0
+        self.written = 0
+
+    def request(self, operation, method, args):
+        body = dict(db=self.database, module="storage", name=method, args=args)
+        if operation == "mutate":
+            body["idempotency_key"] = str(uuid.uuid4())
+        request = urllib.request.Request(
+            f"{self.endpoint}/v1/{operation}", data=json.dumps(body).encode(),
+            headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
+        )
+        for retry in range(4):
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    result = json.load(response)
+                if not result.get("ok") or "value" not in result:
+                    raise RuntimeError(f"Flower rejected {method}")
+                return result["value"]
+            except urllib.error.HTTPError as error:
+                if retry == 3 or error.code not in (429, 502, 503, 504):
+                    raise RuntimeError(f"Flower {method} returned HTTP {error.code}") from error
+            except (TimeoutError, urllib.error.URLError):
+                if retry == 3:
+                    raise
+            time.sleep(0.25 * 2**retry)
+
+    def add(self, key, data, expires=None):
+        write = dict(key=key, expected=None, value=dict(version=version(key), data=data, expires=expires))
+        size = len(json.dumps(write).encode())
+        if self.size + size > 1_000_000 or len(self.batch) >= 128:
+            self.flush()
+        self.batch.append(write)
+        self.size += size
+
+    def flush(self):
+        if not self.batch:
+            return
+        keys = [write["key"] for write in self.batch]
+        existing = self.request("query", "read", dict(keys=keys))
+        pending = []
+        for write, record in zip(self.batch, existing, strict=True):
+            if record is None:
+                pending.append(write)
+            elif record != write["value"]:
+                raise RuntimeError(f"Destination has a different {write['key'].split(':', 1)[0]} record")
+        if pending and not self.request("mutate", "commit", dict(writes=pending)):
+            raise RuntimeError("Destination changed during import. Keep cc.me stopped during import.")
+        self.written += len(pending)
+        self.batch = []
+        self.size = 0
+
+
+def populate(rows, importer):
+    mail = defaultdict(lambda: dict(aliases=[], links=[]))
+    library = {}
+    stats = defaultdict(lambda: dict(counts={}, inbox_bits=[0] * 256))
+    inbox, entries = None, []
+    for kind, *args in rows:
+        if kind == "callback":
+            identifier, target = args
+            importer.add(f"callback:{identifier}", target)
+            importer.add(f"callback-target:{b64(hashlib.sha256(target.encode()).digest())}", identifier)
+        elif kind == "email-alias":
+            alias, email, received, expires = args
+            importer.add(f"email-alias:{alias}", dict(email=email, last_received_at_unix=received, expires_at_unix=expires))
+            mail[email]["aliases"].append(alias)
+        elif kind == "email-link":
+            identifier, digest, email, created, used, expires, revoked = args
+            digest = b64(bytes.fromhex(digest))
+            importer.add(f"email-link:{digest}", dict(id=identifier, email=email, created_at_unix=created,
+                         last_used_at_unix=used, expires_at_unix=expires, revoked_at_unix=revoked))
+            importer.add(f"email-link-id:{identifier}", digest)
+            mail[email]["links"].append(digest)
+        elif kind == "library":
+            identifier, count = args
+            library[identifier] = dict(count=count, leases={})
+        elif kind == "lease":
+            resource, identifier, position, expires = args
+            library[resource]["leases"][str(position)] = dict(id=identifier, expires_at_ms=expires)
+        elif kind == "secret":
+            identifier, ciphertext, auto_destroy, created, expires = args
+            importer.add(f"secret:{identifier}", dict(ciphertext=b64(bytes.fromhex(ciphertext)), auto_destroy=auto_destroy,
+                         created_at_unix=created, expires_at_unix=expires), expires * 1000)
+        elif kind == "inbox":
+            inbox_key, identifier, sealed, created, lease = args
+            if inbox_key != inbox:
+                if inbox is not None:
+                    importer.add(f"inbox:{inbox}", entries)
+                inbox, entries = inbox_key, []
+            body_key = f"inbox-message:{inbox}:{identifier}"
+            sealed = bytes.fromhex(sealed)
+            importer.add(body_key, b64(sealed))
+            entries.append(dict(id=identifier, created_at_us=created, lease_until_ms=lease,
+                                sealed_len=len(sealed), body_version=version(body_key)))
+        elif kind == "stat":
+            period, counter, bucket, count = args
+            stats[period, bucket]["counts"][counter] = count
+        elif kind == "unique":
+            period, bucket, bits = args
+            stats[period, bucket]["inbox_bits"] = list(bytes.fromhex(bits))
+    if inbox is not None:
+        importer.add(f"inbox:{inbox}", entries)
+    for email, account in mail.items():
+        importer.add(f"email-account:{email}", account)
+    for identifier, resource in library.items():
+        importer.add(f"library:{identifier}", resource)
+    for (period, bucket), values in stats.items():
+        seconds, limit = (3600, 48) if period == "h" else (86_400, 30)
+        importer.add(f"stats:{period}:{bucket}", values, (bucket + limit) * seconds * 1000)
+
+
+def main():
+    if len(sys.argv) != 1:
+        raise SystemExit("Set DATABASE_URL and the Flower connection variables, then run bin/migrate-postgres")
+    importer = Importer()
+    with subprocess.Popen(
+        ["psql", "--no-psqlrc", "--no-align", "--tuples-only", "--quiet", "--set", "ON_ERROR_STOP=1"],
+        env={**os.environ, "PGDATABASE": os.environ["DATABASE_URL"]}, stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, text=True,
+    ) as source:
+        source.stdin.write(SQL)
+        source.stdin.close()
+        populate(map(json.loads, source.stdout), importer)
+        if source.wait():
+            raise RuntimeError("PostgreSQL export failed")
+        importer.flush()
+    print(f"Imported {importer.written} Flower records")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, OSError, RuntimeError) as error:
+        sys.exit(str(error))

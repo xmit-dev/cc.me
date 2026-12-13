@@ -6,13 +6,13 @@
     <title>cc.me</title>
     <meta
       name="description"
-      content="Email aliases, OAuth callbacks, sealed webhook inboxes, burnable secrets, distributed semaphores, favicons, fonts, proof of work, and screenshots."
+      content="Email aliases, OAuth callbacks, sealed webhook inboxes, burnable secrets, file sharing and chat rooms, distributed semaphores, favicons, fonts, proof of work, and screenshots."
     />
     <meta name="color-scheme" content="light dark" />
     <meta property="og:title" content="cc.me" />
     <meta
       property="og:description"
-      content="Email aliases, OAuth callbacks, sealed webhook inboxes, burnable secrets, distributed semaphores, favicons, fonts, proof of work, and screenshots."
+      content="Email aliases, OAuth callbacks, sealed webhook inboxes, burnable secrets, file sharing and chat rooms, distributed semaphores, favicons, fonts, proof of work, and screenshots."
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://cc.me/" />
@@ -35,6 +35,27 @@
     </header>
 
     <main>
+      <section class="intro rooms-front">
+        <h1>Rooms</h1>
+        <p>Share files, chat, and make voice or video calls from your browser. Invite people with a link or QR code.</p>
+        <p><a class="room-create" href="/rooms?create">Create a room →</a> · <a href="/rooms?create=moderated">Create a moderated room</a></p>
+        <form id="front-room-join" action="/rooms">
+          <label class="field"><input id="front-room-name" aria-label="Room name" placeholder="Room name" required /></label>
+          <button type="submit">Join named room</button>
+        </form>
+        <script>
+          document.getElementById("front-room-join").addEventListener("submit", event => {
+            event.preventDefault();
+            const name = document.getElementById("front-room-name").value.trim();
+            if (name) {
+              const room = new URL("/rooms", location.origin);
+              room.hash = `#${name}`;
+              location.assign(room);
+            }
+          });
+        </script>
+      </section>
+
       <div class="cols">
         <section>
           <h2><span class="icon" aria-hidden="true">✉️</span>Email aliases</h2>

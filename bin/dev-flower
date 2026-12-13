@@ -1,0 +1,37 @@
+#!/bin/sh
+set -eu
+
+mkdir -p .flower/dev
+umask 077
+for secret in admin service; do
+    test -s ".flower/dev/$secret" || openssl rand -hex 32 > ".flower/dev/$secret"
+done
+export FLOWER_ENDPOINT="${FLOWER_ENDPOINT:-http://127.0.0.1:18420}"
+export FLOWER_DATABASE="${FLOWER_DATABASE:-cc-me}"
+export ROOMS_PASSKEY_ORIGIN="${ROOMS_PASSKEY_ORIGIN:-http://localhost:3000}"
+export FLOWER_ADMIN_TOKEN="$(cat .flower/dev/admin)"
+export FLOWER_CC_ME_TOKEN="$(cat .flower/dev/service)"
+
+case "${1:-}" in
+    serve)
+        exec cargo flower serve --dir .flower/dev/state --id 1 --bootstrap 1 \
+            --http 127.0.0.1:18420 --raft 127.0.0.1:18421
+        ;;
+    deploy)
+        cargo flower build --locked -p cc-me-storage
+        cargo flower deploy --db "$FLOWER_DATABASE" --module storage \
+            --wasm .flower/cc-me-storage.wasm --manifest .flower/cc-me-storage.manifest.json
+        digest="$(printf '%s' "$FLOWER_CC_ME_TOKEN" | openssl dgst -sha256 -r | cut -d ' ' -f 1)"
+        printf '{"db":"%s","module":"storage","name":"configure","principal":{"subject":"cc-me-admin"},"args":{"token_hash":"%s"}}' "$FLOWER_DATABASE" "$digest" |
+            curl --fail-with-body --silent --show-error --oauth2-bearer "$FLOWER_ADMIN_TOKEN" \
+                -H 'Content-Type: application/json' --data-binary @- "$FLOWER_ENDPOINT/v1/mutate"
+        ;;
+    run)
+        unset FLOWER_ADMIN_TOKEN
+        exec cargo watch -w src -w Cargo.toml -w docs -x run
+        ;;
+    *)
+        printf '%s\n' 'Usage: bin/dev-flower serve|deploy|run' >&2
+        exit 2
+        ;;
+esac

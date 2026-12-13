@@ -573,6 +573,24 @@ input:disabled {
   border-radius: 0.375em;
   background: #fff;
 }
+
+/* rooms (/rooms) */
+.rooms-front form {
+  max-width: 29em;
+  margin-top: 0.875em;
+}
+.rooms-front h1 + p {
+  margin-top: 0.75em;
+}
+.rooms-front .room-create {
+  display: inline-block;
+  border-radius: 0.375em;
+  background: var(--a);
+  color: var(--b);
+  font-weight: 650;
+  text-decoration: none;
+  padding: 0.5em 0.875em;
+}
 @media (max-width: 36em) {
   .pow-row {
     flex-wrap: wrap;

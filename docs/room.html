@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="Share files and chat directly from your browser in a cc.me room." />
+    <title>Rooms · cc.me</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/rooms/room.css" />
+    <script src="/rooms/app.js" type="module"></script>
+  </head>
+  <body>
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="i-rooms" viewBox="0 0 24 24"><rect x="3" y="7.5" width="13.5" height="13.5" rx="3"/><path d="M8 7.5v-2A2.5 2.5 0 0 1 10.5 3h8A2.5 2.5 0 0 1 21 5.5v8a2.5 2.5 0 0 1-2.5 2.5h-2"/></symbol>
+      <symbol id="i-leave" viewBox="0 0 24 24"><path d="M10 4H5v16h5m-1-8h12m-4-4 4 4-4 4"/></symbol>
+      <symbol id="i-invite" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1a6.5 6.5 0 0 1 13 0v1m3.5-14v6m-3-3h6"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3"/><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M12 14.5v2"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm0 3h18"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5Zm9 0v6h5M8.5 13h7m-7 4h5"/></symbol>
+      <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H9l-5 2 1-5a8 8 0 0 1-2-5v-1a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8Z"/><path d="M8 10h8m-8 4h5"/></symbol>
+      <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="12" width="5" height="8" rx="2"/><rect x="16" y="12" width="5" height="8" rx="2"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="m3 11 17-7-6 17-3-7-8-3Zm8 3 9-10"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="m10 13 4-4m-6.5 2-2 2a4.2 4.2 0 0 0 6 6l3-3m2-4 2-2a4.2 4.2 0 0 0-6-6l-3 3"/></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="m14 6 4 4m-13 9 4-1L20 7l-4-4L5 14Z"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3m-3 0h6"/></symbol>
+      <symbol id="i-speaking" viewBox="0 0 24 24"><path d="M3 10v4m4-7v10m5-14v18m5-15v12m4-8v4"/></symbol>
+      <symbol id="i-camera" viewBox="0 0 24 24"><rect x="2.5" y="5.5" width="13" height="13" rx="2.5"/><path d="m16 10 5-3v10l-5-3"/></symbol>
+      <symbol id="i-phone" viewBox="0 0 24 24"><path d="M3 16c-2-1 0-5 3-6 4-2 8-2 12 0 3 1 5 5 3 6l-4-1v-3c-3-1-7-1-10 0v3Z"/></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+      <symbol id="i-transfer" viewBox="0 0 24 24"><path d="M4 7h15l-4-4m5 14H5l4 4M19 7l-4 4M5 17l4-4"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5.5 5.5"/></symbol>
+      <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="7" r="3"/><path d="M2 19v-1a7 7 0 0 1 14 0v1M16 4a3 3 0 0 1 0 6m1 3c3 0 5 2 5 5v1"/></symbol>
+      <symbol id="i-display" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="14" rx="2"/><path d="M12 18v3m-4 0h8"/></symbol>
+      <symbol id="i-react" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9M7.5 14a5 5 0 0 0 8 1M16 5h6m-3-3v6"/><path d="M8 9.5h.1m5.4 0h.1" stroke-width="2.6"/></symbol>
+    </svg>
+    <header class="topbar">
+      <div class="wrap topbar-inner">
+        <div class="brand-path"><a class="brand" href="/" aria-label="cc.me home">cc.me</a><span class="slash" aria-hidden="true">/</span><a class="rooms-home" href="/rooms"><svg class="icon" aria-hidden="true"><use href="#i-rooms"/></svg>Rooms</a></div>
+        <div id="room-toolbar" hidden>
+          <div class="channel-context">
+            <h1 class="channel-title"><span id="channel-hash" class="channel-hash" aria-hidden="true">#</span><span id="room-title">Room</span></h1>
+            <span id="voice-status"></span>
+          </div>
+          <div class="room-actions">
+            <a id="leave-room" href="/rooms"><svg class="icon" aria-hidden="true"><use href="#i-leave"/></svg>Leave room</a>
+            <button type="button" class="button primary" id="invite-room"><svg class="icon" aria-hidden="true"><use href="#i-invite"/></svg>Invite people</button>
+          </div>
+          <div class="call" id="call" role="group" aria-label="Voice and video">
+            <button type="button" class="call-join" id="join-voice"><svg class="icon" aria-hidden="true"><use href="#i-headphones"/></svg>Join call</button>
+            <div id="call-controls" hidden>
+              <button type="button" class="call-button" id="mute-voice" aria-label="Mute microphone" aria-pressed="false" title="Mute microphone"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg><span class="call-label">Mute</span></button>
+              <button type="button" class="call-button" id="deafen-voice" aria-label="Deafen audio" aria-pressed="false" title="Deafen audio"><svg class="icon" aria-hidden="true"><use href="#i-headphones"/></svg><span class="call-label">Deafen</span></button>
+              <button type="button" class="call-button" id="hide-video" aria-label="Pause incoming video" aria-pressed="false" title="Pause incoming video"><svg class="icon" aria-hidden="true"><use href="#i-display"/></svg><span class="call-label">Hide video</span></button>
+              <button type="button" class="call-button" id="toggle-camera" aria-label="Turn camera on" aria-pressed="false" title="Turn camera on"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span class="call-label">Camera</span></button>
+              <label class="quality" title="Video quality"><span class="sr-only">Video quality</span><select id="video-quality" aria-label="Video quality"><option value="360">360p</option><option value="720" selected>720p</option><option value="1080">1080p</option></select></label>
+              <button type="button" class="call-button hangup" id="leave-voice" aria-label="Leave call" title="Leave call"><svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg></button>
+            </div>
+          </div>
+          <div class="room-meta">
+            <span class="presence"><span id="presence-dot" aria-hidden="true"></span><span id="room-status" role="status">Connecting…</span></span>
+            <button type="button" id="reconnect-room" class="text-action" hidden>Reconnect</button>
+            <span class="secure"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>End-to-end encrypted</span>
+            <p id="room-privacy"></p>
+          </div>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <section id="room-entry" class="entry" hidden>
+        <div class="entry-mark"><svg class="icon" aria-hidden="true"><use href="#i-rooms"/></svg></div>
+        <h1>Rooms</h1>
+        <p>Share files, chat, and make video calls with anyone who has the room link.</p>
+        <div class="privacy-note">
+          <strong>Room privacy</strong>
+          <p>Your browser derives the encryption keys from the room name or invite link. Anyone who knows an open room’s name or link can join and read saved chat.</p>
+          <p>Moderated rooms also require approval from an admin.</p>
+        </div>
+        <button type="button" class="button primary" id="create-room">Create a room<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+        <button type="button" class="button" id="create-moderated">Create a moderated room</button>
+        <form id="join-room">
+          <label for="room-name">Join a named room</label>
+          <div class="input-row"><input id="room-name" aria-label="Room name" placeholder="Room name" required /><button class="button" type="submit">Join</button></div>
+        </form>
+      </section>
+      <p id="room-error" class="notice" role="alert" hidden></p>
+      <section id="lobby" class="entry" hidden>
+        <h1 id="lobby-title">Room lobby</h1>
+        <p id="lobby-status" role="status"></p>
+        <label id="lobby-name-label">Nickname <input id="lobby-name" maxlength="80" autocomplete="nickname" /></label>
+        <section id="lobby-conduct" hidden><h2>Code of conduct</h2><div class="conduct-text" id="conduct-text"></div><label><input type="checkbox" id="accept-code" /> I agree to this code of conduct</label></section>
+        <div class="access-actions">
+          <button class="button primary" type="button" id="join-lobby">Request to join</button>
+          <button class="button primary" type="button" id="create-passkey">Create admin passkey</button>
+          <button class="button" type="button" id="login-passkey">Sign in as admin</button>
+          <a href="/rooms">Leave</a>
+        </div>
+        <p class="notice" id="lobby-error" role="alert"></p>
+      </section>
+      <div id="room" data-view="chat" hidden>
+        <div class="view-switch" role="group" aria-label="Room view">
+          <button type="button" id="view-chat" aria-pressed="true" aria-controls="chat-panel"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>Chat<span id="unread" aria-label="Unread messages" hidden></span></button>
+          <button type="button" id="view-files" aria-pressed="false" aria-controls="files-panel"><svg class="icon" aria-hidden="true"><use href="#i-transfer"/></svg>Files</button>
+        </div>
+        <div class="media-notices"><p id="media-error" role="status"></p><button type="button" class="text-action" id="play-voice" hidden>Play call audio</button></div>
+        <div id="voice-audio" hidden></div>
+        <div id="video-stage" aria-label="Call video" hidden></div>
+        <div class="workspace">
+          <section class="card files-panel" id="files-panel" tabindex="-1" aria-labelledby="files-title">
+            <div class="panel-heading"><svg class="icon" aria-hidden="true"><use href="#i-transfer"/></svg><h2 id="files-title">Files</h2>
+              <label class="file-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="file-search" type="search" aria-label="Search files" aria-keyshortcuts="/" placeholder="Search files…" autocomplete="off" /></label>
+            </div>
+            <div class="file-body">
+              <div id="file-filters" role="group" aria-label="File views">
+                <button type="button" data-filter="shared" aria-pressed="true">Shared files <span class="count" id="file-count">0</span></button>
+                <button type="button" data-filter="downloads" aria-pressed="false">Downloads <span class="count" id="download-count" hidden></span></button>
+                <button type="button" data-filter="uploads" aria-pressed="false">Uploads <span class="count" id="upload-count" hidden></span></button>
+              </div>
+              <input type="file" id="share-files" aria-label="Choose files to share" multiple hidden />
+              <input type="file" id="share-folder" aria-label="Choose a folder to share" webkitdirectory multiple hidden />
+              <div class="dropzone" id="dropzone">
+                <div class="drop-copy">
+                  <span><span class="drop-desktop">Drop files or folders</span><span class="drop-touch">Share files or folders</span></span>
+                  <details id="share-picker">
+                    <summary class="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Share</summary>
+                    <div class="share-choices">
+                      <button type="button" id="choose-files"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>Files…</button>
+                      <button type="button" id="choose-folder"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>Folder…</button>
+                    </div>
+                  </details>
+                </div>
+              </div>
+              <ul id="shared-files" class="file-list" aria-label="Shared files"></ul>
+              <button type="button" id="more-files" class="text-action" hidden>Show more files</button>
+              <p id="no-files"></p>
+              <p id="file-status" class="notice" role="status"></p>
+              <p class="file-note">Keep this tab open while others download your files.</p>
+            </div>
+          </section>
+
+          <section class="card chat-panel" id="chat-panel" aria-labelledby="chat-title">
+            <div class="panel-heading"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg><h2 id="chat-title">Channel chat</h2>
+              <ul id="roster" aria-label="People in the room"></ul>
+              <button type="button" class="button" id="manage-room" hidden>Room access</button>
+              <button type="button" id="chat-wipe" class="icon-button" aria-label="Wipe history" title="Wipe history" hidden disabled><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
+            </div>
+            <p id="chat-error" class="notice" role="status"></p>
+            <button type="button" class="text-action" id="chat-older" hidden>Load earlier messages</button>
+            <div class="chat-stream">
+              <div id="chat-empty"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg><h3>No messages yet</h3><p>Send the first message below.</p></div>
+              <ol id="chat-log" aria-label="Messages" tabindex="0"></ol>
+              <button type="button" class="button" id="chat-latest" hidden>↓ Latest messages</button>
+            </div>
+            <form id="chat-form">
+              <div class="composer-status">
+                <label class="identity" for="chat-nickname">Chat as <span><input id="chat-nickname" aria-label="Nickname" maxlength="80" required /><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></span></label>
+                <span id="chat-status" role="status" aria-atomic="true"></span>
+              </div>
+              <div class="composer"><textarea id="chat-message" aria-label="Message" placeholder="Message the channel…" maxlength="5000" rows="1" required></textarea>
+                <button type="submit" id="chat-send" class="button primary" aria-label="Send" title="Send message" disabled><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button></div>
+            </form>
+            <template id="message-actions-template">
+              <div class="message-actions" role="group" aria-label="Message actions">
+                <button type="button" class="icon-button edit-message" aria-label="Edit message" title="Edit message"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></button>
+                <button type="button" class="icon-button delete-message" aria-label="Delete message" title="Delete message"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
+              </div>
+            </template>
+            <template id="message-editor-template">
+              <form class="message-editor">
+                <textarea aria-label="Edit message text" maxlength="5000" rows="2" required></textarea>
+                <strong class="delete-prompt" hidden>Delete this message?</strong>
+                <p class="edit-error" role="status"></p>
+                <div class="edit-buttons"><button type="button" class="button cancel-edit">Cancel</button><button type="submit" class="button primary">Save</button></div>
+              </form>
+            </template>
+          </section>
+        </div>
+        <dialog id="access-dialog" aria-labelledby="access-title">
+          <div class="dialog-heading"><h2 id="access-title">Room access</h2><button type="button" class="icon-button" id="close-access" aria-label="Close room access">×</button></div>
+          <div id="admin-offer" hidden><p>An admin invited you to help manage this room.</p><button type="button" class="button primary" id="enroll-passkey">Accept with a passkey</button></div>
+          <section id="access-people" hidden><h3>Lobby</h3><ul id="waiting-list"></ul><h3>Members</h3><ul id="member-list"></ul></section>
+          <form id="conduct-form" hidden><label for="conduct-edit">Code of conduct</label><textarea id="conduct-edit" rows="4" maxlength="3500" placeholder="Optional rules for joining this room"></textarea><button class="button" type="submit">Save code of conduct</button></form>
+          <div class="conduct-text" id="member-conduct"></div>
+          <button type="button" class="button" id="member-login" hidden>Sign in as admin</button>
+          <p id="access-status" class="notice" role="status"></p>
+        </dialog>
+        <dialog id="video-dialog" aria-labelledby="video-title">
+          <div class="dialog-heading"><h2 id="video-title"></h2><span id="focus-react"></span><button class="icon-button" id="close-video" type="button" aria-label="Close video"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+          <div class="focused-feed"><video id="focus-video" autoplay playsinline muted></video><div id="focus-reactions" class="video-reactions" role="status"></div></div>
+        </dialog>
+        <dialog id="invite-dialog" aria-labelledby="invite-title">
+          <div class="dialog-heading"><h2 id="invite-title">Invite people</h2><button class="icon-button" id="close-invite" type="button" aria-label="Close invite"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+          <p id="invite-privacy">Anyone with the link or QR code can join this room and read saved chat.</p>
+          <div class="qr-wrap"><canvas id="room-qr" role="img" aria-label="Scan this QR code to join the room"></canvas></div>
+          <label for="room-link">Room link</label>
+          <input id="room-link" aria-label="Room invite link" readonly />
+          <div class="invite-actions">
+            <button type="button" id="copy-room" class="button primary"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>Copy link</button>
+            <button type="button" id="share-room" class="button" hidden>Share…</button>
+          </div>
+          <p id="invite-status" role="status"></p>
+        </dialog>
+      </div>
+      <noscript><p>Enable JavaScript to open a room.</p></noscript>
+    </main>
+  </body>
+</html>

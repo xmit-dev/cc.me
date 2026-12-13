@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     env,
     net::{IpAddr, SocketAddr, ToSocketAddrs},
     path::PathBuf,
@@ -35,12 +35,10 @@ use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{
-    PgPool, Row,
-    postgres::{PgListener, PgPoolOptions},
-};
+use cc_me::storage::{self, EmailAlias, MagicLink, RETRIES, Store, Write, decode, key};
+use flower_client::FlowerError;
 use tokio::{
-    sync::{broadcast, mpsc, oneshot},
+    sync::{mpsc, oneshot},
     time::Instant,
 };
 use tokio_tungstenite::tungstenite::Message;
@@ -48,6 +46,8 @@ use tower_http::cors::{Any, CorsLayer};
 use tracing::{error, info};
 use url::{Url, form_urlencoded};
 use uuid::Uuid;
+
+mod room;
 
 const ACK_ID_LIMIT: usize = 1000;
 const ALIAS_ID_BYTES: usize = 10;
@@ -72,16 +72,13 @@ const GO_IMPORT_HTML: &str = concat!(
 );
 const EMAIL_PAGE_HTML: &str = include_str!("../docs/hi.html");
 const CLAIM_RECOVERY_SECONDS: u64 = 10 * 60;
-const INBOX_NOTIFY_CHANNEL: &str = "cc_i";
-const INBOX_NOTIFY_CAPACITY: usize = 4096;
-const LIBRARY_NOTIFY_CHANNEL: &str = "cc_l";
-const LIBRARY_NOTIFY_CAPACITY: usize = 4096;
 const MAX_CAPTURE_BYTES: usize = 64 * 1024;
 const MAX_INBOX_RECIPIENTS: usize = 16;
 const MAX_INBOX_RESPONSE_BYTES: usize = 1024 * 1024;
 const INBOX_RESPONSE_OVERHEAD_BYTES: usize = 128;
 const PUBLIC_BASE_URL: &str = "https://cc.me";
 const STATS_BITS: usize = 2048;
+#[cfg(test)]
 const STATS_BYTES: usize = STATS_BITS / 8;
 const STATS_HOURS: u64 = 48;
 const STATS_DAYS: u64 = 30;
@@ -93,7 +90,6 @@ const SECRET_DEFAULT_TTL_HOURS: u64 = 24;
 const SECRET_MAX_TTL_HOURS: u64 = 168;
 const SECRET_MAX_BYTES: usize = 256 * 1024;
 const SECRET_MAX_REQUEST_BYTES: usize = 512 * 1024;
-const SECRET_CLEANUP_INTERVAL_SECONDS: u64 = 60;
 const SECRET_CSP_NONCE_BYTES: usize = 16;
 const DOCS_ICON_HTML: &str = include_str!("../docs/icon.html");
 const ICON_MAX_BYTES: usize = 256 * 1024;
@@ -104,7 +100,6 @@ const ICON_CONNECT_TIMEOUT_SECONDS: u64 = 4;
 const ICON_FETCH_TIMEOUT_SECONDS: u64 = 8;
 const ICON_MAX_REDIRECTS: usize = 5;
 const ICON_USER_AGENT: &str = "cc.me-favicon/1.0 (+https://cc.me/icon)";
-const MIGRATE_ADVISORY_LOCK: i64 = 0x6363_6d65; // "ccme"
 const DOCS_FONTS_HTML: &str = include_str!("../docs/fonts.html");
 const DOCS_POW_HTML: &str = include_str!("../docs/pow.html");
 const POW_JS: &str = include_str!("../docs/pow.js");
@@ -136,9 +131,7 @@ static EVENT_PREFIX: LazyLock<String> = LazyLock::new(|| {
 
 #[derive(Clone)]
 struct AppState {
-    db: PgPool,
-    inbox_tx: broadcast::Sender<String>,
-    library_tx: broadcast::Sender<String>,
+    db: Store,
     stats_tx: mpsc::Sender<StatEvent>,
     http: reqwest::Client,
     fonts: Arc<RwLock<Arc<FontIndex>>>,
@@ -162,7 +155,6 @@ impl AppState {
 #[derive(Clone)]
 struct Config {
     bind_addr: SocketAddr,
-    database_url: String,
     max_requests: usize,
     default_get_limit: usize,
     max_get_limit: usize,
@@ -173,7 +165,6 @@ struct Config {
     secret_default_ttl_hours: u64,
     secret_max_ttl_hours: u64,
     secret_max_bytes: usize,
-    secret_cleanup_interval_seconds: u64,
     fonts_dir: PathBuf,
     fonts_refresh_interval_seconds: u64,
     shot_chrome_bin: String,
@@ -471,30 +462,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let config = Config::from_env()?;
-    let db = PgPoolOptions::new()
-        .max_connections(env_usize("DATABASE_MAX_CONNECTIONS", 16) as u32)
-        .connect(&config.database_url)
-        .await?;
-    migrate(&db).await?;
-
-    let (inbox_tx, _) = broadcast::channel(INBOX_NOTIFY_CAPACITY);
-    tokio::spawn(inbox_notification_worker(
-        config.database_url.clone(),
-        inbox_tx.clone(),
-    ));
-
-    let (library_tx, _) = broadcast::channel(LIBRARY_NOTIFY_CAPACITY);
-    tokio::spawn(library_notification_worker(
-        config.database_url.clone(),
-        library_tx.clone(),
-    ));
-
+    let db = Store::from_env()?;
+    db.get("health").await?;
     let (stats_tx, stats_rx) = mpsc::channel(STATS_CHANNEL_CAPACITY);
     tokio::spawn(stats_worker(db.clone(), stats_rx));
-    tokio::spawn(secret_cleanup_worker(
-        db.clone(),
-        config.secret_cleanup_interval_seconds,
-    ));
 
     let http = build_http_client();
 
@@ -518,6 +489,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let app = Router::new()
+        .merge(room::routes(db.clone()))
         .route("/", get(root))
         .route("/http", get(http_docs))
         .route("/lib", get(library_docs))
@@ -581,8 +553,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .layer(middleware::from_fn(serve_go_import))
         .with_state(AppState {
             db,
-            inbox_tx,
-            library_tx,
             stats_tx,
             http,
             fonts,
@@ -627,382 +597,6 @@ async fn shutdown_signal() {
         _ = ctrl_c => {},
         _ = terminate => {},
     }
-}
-
-// Serialize schema setup with a session-scoped advisory lock: Postgres
-// `CREATE ... IF NOT EXISTS` is not race-safe, so concurrent callers (multiple
-// app instances, or parallel tests) could otherwise fail with duplicate-object
-// errors. The lock is held on a dedicated connection for the whole run and
-// released when it returns.
-async fn migrate(db: &PgPool) -> Result<(), sqlx::Error> {
-    let mut lock = db.acquire().await?;
-    sqlx::query("SELECT pg_advisory_lock($1)")
-        .bind(MIGRATE_ADVISORY_LOCK)
-        .execute(&mut *lock)
-        .await?;
-    let result = run_migrations(db).await;
-    let _ = sqlx::query("SELECT pg_advisory_unlock($1)")
-        .bind(MIGRATE_ADVISORY_LOCK)
-        .execute(&mut *lock)
-        .await;
-    result
-}
-
-async fn run_migrations(db: &PgPool) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        r#"
-        CREATE TABLE IF NOT EXISTS aliases (
-            id text PRIMARY KEY,
-            target text NOT NULL
-        )
-        "#,
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query(
-        r#"
-        DELETE FROM aliases duplicate
-        USING aliases keep
-        WHERE duplicate.target = keep.target
-          AND duplicate.id > keep.id
-        "#,
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS aliases_target_idx ON aliases (target)")
-        .execute(db)
-        .await?;
-
-    sqlx::query(
-        r#"
-        CREATE TABLE IF NOT EXISTS email_login_keys (
-            id text UNIQUE,
-            token_hash bytea PRIMARY KEY,
-            email text NOT NULL,
-            created_at timestamptz NOT NULL DEFAULT now(),
-            last_used_at timestamptz,
-            expires_at timestamptz NOT NULL DEFAULT now() + interval '7 days',
-            revoked_at timestamptz
-        )
-        "#,
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query("ALTER TABLE email_login_keys ADD COLUMN IF NOT EXISTS id text")
-        .execute(db)
-        .await?;
-
-    sqlx::query("ALTER TABLE email_login_keys ADD COLUMN IF NOT EXISTS expires_at timestamptz")
-        .execute(db)
-        .await?;
-
-    sqlx::query("ALTER TABLE email_login_keys ADD COLUMN IF NOT EXISTS revoked_at timestamptz")
-        .execute(db)
-        .await?;
-
-    sqlx::query(
-        r#"
-        UPDATE email_login_keys
-        SET id = encode(substring(token_hash from 1 for 10), 'hex')
-        WHERE id IS NULL
-        "#,
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query(
-        r#"
-        UPDATE email_login_keys
-        SET expires_at = created_at + interval '30 days'
-        WHERE expires_at IS NULL
-        "#,
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query("ALTER TABLE email_login_keys ALTER COLUMN id SET NOT NULL")
-        .execute(db)
-        .await?;
-
-    sqlx::query("ALTER TABLE email_login_keys ALTER COLUMN expires_at SET NOT NULL")
-        .execute(db)
-        .await?;
-
-    sqlx::query(
-        "CREATE UNIQUE INDEX IF NOT EXISTS email_login_keys_id_idx ON email_login_keys (id)",
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query(
-        "CREATE INDEX IF NOT EXISTS email_login_keys_email_idx ON email_login_keys (email, created_at DESC)",
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query(
-        r#"
-        CREATE TABLE IF NOT EXISTS email_aliases (
-            alias text PRIMARY KEY,
-            email text NOT NULL,
-            created_at timestamptz NOT NULL DEFAULT now()
-        )
-        "#,
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query(
-        "CREATE INDEX IF NOT EXISTS email_aliases_email_idx ON email_aliases (email, alias)",
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query("ALTER TABLE email_aliases ADD COLUMN IF NOT EXISTS last_received_at timestamptz")
-        .execute(db)
-        .await?;
-
-    sqlx::query("ALTER TABLE email_aliases ADD COLUMN IF NOT EXISTS expires_at timestamptz")
-        .execute(db)
-        .await?;
-
-    sqlx::query(
-        r#"
-        CREATE TABLE IF NOT EXISTS inbox_messages (
-            inbox_key text NOT NULL,
-            id text NOT NULL,
-            sealed bytea NOT NULL,
-            created_at timestamptz NOT NULL DEFAULT now(),
-            lease_until timestamptz,
-            PRIMARY KEY (inbox_key, id)
-        )
-        "#,
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query(
-        r#"
-        DO $$
-        BEGIN
-            IF EXISTS (
-                SELECT 1
-                FROM information_schema.columns
-                WHERE table_name = 'inbox_messages'
-                  AND column_name = 'sealed'
-                  AND data_type <> 'bytea'
-            ) THEN
-                ALTER TABLE inbox_messages
-                ALTER COLUMN sealed TYPE bytea
-                USING decode(
-                    rpad(
-                        translate(sealed, '-_', '+/'),
-                        length(sealed) + ((4 - length(sealed) % 4) % 4),
-                        '='
-                    ),
-                    'base64'
-                );
-            END IF;
-        END $$;
-        "#,
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query(
-        "CREATE INDEX IF NOT EXISTS inbox_messages_ready_idx ON inbox_messages (inbox_key, created_at, id)",
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query(
-        "CREATE INDEX IF NOT EXISTS inbox_messages_lease_idx ON inbox_messages (inbox_key, lease_until, created_at, id)",
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query("DROP INDEX IF EXISTS inbox_messages_retention_idx")
-        .execute(db)
-        .await?;
-
-    sqlx::query(
-        "CREATE INDEX IF NOT EXISTS inbox_messages_newest_idx ON inbox_messages (inbox_key, created_at DESC, id DESC)",
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query("DROP TABLE IF EXISTS inbox_drops")
-        .execute(db)
-        .await?;
-
-    sqlx::query(
-        r#"
-        CREATE TABLE IF NOT EXISTS inbox_counts (
-            inbox_key text PRIMARY KEY,
-            count bigint NOT NULL DEFAULT 0
-        )
-        "#,
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query(
-        r#"
-        INSERT INTO inbox_counts (inbox_key, count)
-        SELECT inbox_key, count(*)::bigint
-        FROM inbox_messages
-        GROUP BY inbox_key
-        ON CONFLICT (inbox_key)
-        DO UPDATE SET count = EXCLUDED.count
-        "#,
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query(
-        r#"
-        CREATE TABLE IF NOT EXISTS stat_counts (
-            period text NOT NULL,
-            kind text NOT NULL,
-            bucket bigint NOT NULL,
-            count bigint NOT NULL,
-            PRIMARY KEY (period, kind, bucket)
-        )
-        "#,
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query(
-        r#"
-        DO $$
-        BEGIN
-            IF EXISTS (
-                SELECT 1
-                FROM information_schema.columns
-                WHERE table_name = 'stat_uniques'
-                  AND column_name = 'member'
-            ) THEN
-                DROP TABLE stat_uniques;
-            END IF;
-        END $$;
-        "#,
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query(
-        r#"
-        CREATE TABLE IF NOT EXISTS stat_uniques (
-            period text NOT NULL,
-            kind text NOT NULL,
-            bucket bigint NOT NULL,
-            bits bytea NOT NULL,
-            PRIMARY KEY (period, kind, bucket)
-        )
-        "#,
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query(
-        r#"
-        CREATE TABLE IF NOT EXISTS library_resources (
-            id         uuid PRIMARY KEY,
-            count      bigint NOT NULL CHECK (count >= 0),
-            created_at timestamptz NOT NULL DEFAULT now()
-        )
-        "#,
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query(
-        r#"
-        CREATE TABLE IF NOT EXISTS secrets (
-            id text PRIMARY KEY,
-            ciphertext bytea NOT NULL,
-            auto_destroy boolean NOT NULL DEFAULT true,
-            created_at timestamptz NOT NULL DEFAULT now(),
-            expires_at timestamptz NOT NULL
-        )
-        "#,
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query(
-        r#"
-        CREATE TABLE IF NOT EXISTS library_leases (
-            id          uuid PRIMARY KEY,
-            resource_id uuid NOT NULL REFERENCES library_resources(id) ON DELETE CASCADE,
-            position    bigint NOT NULL CHECK (position >= 0),
-            acquired_at timestamptz NOT NULL DEFAULT now(),
-            expires_at  timestamptz NOT NULL
-        )
-        "#,
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query(
-        r#"
-        CREATE UNIQUE INDEX IF NOT EXISTS library_leases_slot_idx
-            ON library_leases (resource_id, position)
-        "#,
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query(
-        r#"
-        CREATE INDEX IF NOT EXISTS library_leases_expiry_idx
-            ON library_leases (resource_id, expires_at)
-        "#,
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query("CREATE INDEX IF NOT EXISTS secrets_expires_at_idx ON secrets (expires_at)")
-        .execute(db)
-        .await?;
-
-    sqlx::query(
-        "ALTER TABLE secrets ADD COLUMN IF NOT EXISTS auto_destroy boolean NOT NULL DEFAULT true",
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query(
-        r#"
-        CREATE TABLE IF NOT EXISTS favicon_cache (
-            origin       text PRIMARY KEY,
-            content_type text,
-            bytes        bytea,
-            ok           boolean NOT NULL,
-            fetched_at   timestamptz NOT NULL DEFAULT now()
-        )
-        "#,
-    )
-    .execute(db)
-    .await?;
-
-    sqlx::query(
-        r#"
-        CREATE TABLE IF NOT EXISTS shot_cache (
-            key        text PRIMARY KEY,
-            bytes      bytea NOT NULL,
-            created_at timestamptz NOT NULL DEFAULT now()
-        )
-        "#,
-    )
-    .execute(db)
-    .await?;
-
-    Ok(())
 }
 
 async fn root(State(state): State<AppState>, RawQuery(raw_query): RawQuery) -> AppResult<Response> {
@@ -1145,47 +739,28 @@ fn origin_of(input: &str) -> AppResult<String> {
 
 // Ok(None) = cache miss (fetch); Ok(Some(None)) = fresh negative (return 404);
 // Ok(Some(Some(..))) = fresh hit. Stale rows are treated as a miss.
+#[derive(Serialize, Deserialize)]
+struct FaviconCache {
+    fetched_at: u64,
+    image: Option<(String, String)>,
+}
+
 async fn favicon_cache_lookup(
     state: &AppState,
     origin: &str,
 ) -> AppResult<Option<Option<(String, Vec<u8>)>>> {
-    let row = sqlx::query(
-        r#"
-        SELECT content_type,
-               bytes,
-               ok,
-               extract(epoch from (now() - fetched_at))::bigint AS age
-        FROM favicon_cache
-        WHERE origin = $1
-        "#,
-    )
-    .bind(origin)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(db_error)?;
-
-    let Some(row) = row else {
+    let Some(record) = state.db.get(&key("favicon", origin)).await? else {
         return Ok(None);
     };
-    let ok: bool = row.get("ok");
-    let age: i64 = row.get("age");
-    let ttl = if ok {
-        ICON_CACHE_OK_TTL_SECONDS
-    } else {
-        ICON_CACHE_ERR_TTL_SECONDS
-    };
-    if age > ttl {
+    let cached: FaviconCache = record.decode()?;
+    let ttl = if cached.image.is_some() { ICON_CACHE_OK_TTL_SECONDS } else { ICON_CACHE_ERR_TTL_SECONDS };
+    if current_unix_seconds()?.saturating_sub(cached.fetched_at) > ttl as u64 {
         return Ok(None);
     }
-    if !ok {
-        return Ok(Some(None));
-    }
-    let content_type: Option<String> = row.get("content_type");
-    let bytes: Option<Vec<u8>> = row.get("bytes");
-    match (content_type, bytes) {
-        (Some(content_type), Some(bytes)) => Ok(Some(Some((content_type, bytes)))),
-        _ => Ok(None),
-    }
+    Ok(match cached.image {
+        Some((content_type, bytes)) => URL_SAFE_NO_PAD.decode(bytes).ok().map(|bytes| Some((content_type, bytes))),
+        None => Some(None),
+    })
 }
 
 async fn favicon_cache_store(
@@ -1193,27 +768,11 @@ async fn favicon_cache_store(
     origin: &str,
     image: Option<(&str, &[u8])>,
 ) -> AppResult<()> {
-    let ok = image.is_some();
-    let content_type = image.map(|(content_type, _)| content_type.to_owned());
-    let bytes = image.map(|(_, bytes)| bytes.to_vec());
-    sqlx::query(
-        r#"
-        INSERT INTO favicon_cache (origin, content_type, bytes, ok, fetched_at)
-        VALUES ($1, $2, $3, $4, now())
-        ON CONFLICT (origin) DO UPDATE
-        SET content_type = EXCLUDED.content_type,
-            bytes = EXCLUDED.bytes,
-            ok = EXCLUDED.ok,
-            fetched_at = now()
-        "#,
-    )
-    .bind(origin)
-    .bind(content_type)
-    .bind(bytes)
-    .bind(ok)
-    .execute(&state.db)
-    .await
-    .map_err(db_error)?;
+    let fetched_at = current_unix_seconds()?;
+    let ttl = if image.is_some() { ICON_CACHE_OK_TTL_SECONDS } else { ICON_CACHE_ERR_TTL_SECONDS };
+    let image = image.map(|(content_type, bytes)| (content_type.to_owned(), URL_SAFE_NO_PAD.encode(bytes)));
+    let expires = (fetched_at + ttl as u64 + 1) as f64 * 1000.0;
+    state.db.replace(&key("favicon", origin), &FaviconCache { fetched_at, image }, Some(expires)).await?;
     Ok(())
 }
 
@@ -1451,7 +1010,7 @@ fn ip_is_forbidden(ip: &IpAddr) -> bool {
 // ------------------------------------------------------------------
 // Fonts: search and download over a clone of github.com/google/fonts.
 // The clone lives at FONTS_DIR (default /var/lib/fonts) and is indexed
-// into memory at startup; nothing is stored in Postgres.
+// into memory at startup.
 // ------------------------------------------------------------------
 
 #[derive(Default, Clone)]
@@ -1874,6 +1433,25 @@ fn parse_uuid(id: &str) -> AppResult<Uuid> {
     Uuid::parse_str(id).map_err(|_| AppError::new(StatusCode::BAD_REQUEST, "id must be a UUID"))
 }
 
+#[derive(Serialize, Deserialize)]
+struct LibraryResource {
+    count: i64,
+    leases: BTreeMap<i64, LibraryLease>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct LibraryLease {
+    id: Uuid,
+    expires_at_ms: u64,
+}
+
+fn resource_view(id: Uuid, resource: &LibraryResource) -> Json<ResourceResponse> {
+    let now = storage::unix_millis();
+    let count = resource.count;
+    let in_use = resource.leases.range(..count).filter(|(_, lease)| lease.expires_at_ms > now).count() as i64;
+    Json(ResourceResponse { id: id.to_string(), count, in_use, available: count - in_use })
+}
+
 async fn put_resource(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -1883,22 +1461,19 @@ async fn put_resource(
     if body.count < 0 || body.count > state.config.library_max_count {
         return Err(AppError::new(StatusCode::BAD_REQUEST, "count out of range"));
     }
-
-    sqlx::query(
-        r#"
-        INSERT INTO library_resources (id, count)
-        VALUES ($1, $2)
-        ON CONFLICT (id) DO UPDATE SET count = EXCLUDED.count
-        "#,
-    )
-    .bind(id)
-    .bind(body.count)
-    .execute(&state.db)
-    .await
-    .map_err(db_error)?;
-
-    notify_library(&state, &id.to_string()).await;
-    resource_response(&state, id).await
+    let key = key("library", &id.to_string());
+    for _ in 0..RETRIES {
+        let current = state.db.get(&key).await?;
+        let mut resource: LibraryResource = decode(current.as_ref())?.unwrap_or(LibraryResource {
+            count: 0,
+            leases: BTreeMap::new(),
+        });
+        resource.count = body.count;
+        if state.db.commit(vec![Write::put(&key, current.as_ref(), &resource, None)?]).await? {
+            return Ok(resource_view(id, &resource));
+        }
+    }
+    Err(storage::contention().into())
 }
 
 async fn get_resource(
@@ -1906,53 +1481,26 @@ async fn get_resource(
     Path(id): Path<String>,
 ) -> AppResult<Json<ResourceResponse>> {
     let id = parse_uuid(&id)?;
-    resource_response(&state, id).await
-}
-
-async fn resource_response(state: &AppState, id: Uuid) -> AppResult<Json<ResourceResponse>> {
-    let Some(row) = sqlx::query(
-        r#"
-        SELECT r.count,
-               (SELECT count(*) FROM library_leases l
-                WHERE l.resource_id = r.id
-                  AND l.expires_at > now()
-                  AND l.position < r.count) AS in_use
-        FROM library_resources r
-        WHERE r.id = $1
-        "#,
-    )
-    .bind(id)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(db_error)?
-    else {
+    let Some(record) = state.db.get(&key("library", &id.to_string())).await? else {
         return Err(AppError::new(StatusCode::NOT_FOUND, "resource not found"));
     };
-
-    let count: i64 = row.get("count");
-    let in_use: i64 = row.get("in_use");
-    Ok(Json(ResourceResponse {
-        id: id.to_string(),
-        count,
-        in_use,
-        available: count - in_use,
-    }))
+    Ok(resource_view(id, &record.decode()?))
 }
 
 async fn delete_resource(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> AppResult<Json<DeleteResponse>> {
-    let id = parse_uuid(&id)?;
-    let result = sqlx::query("DELETE FROM library_resources WHERE id = $1")
-        .bind(id)
-        .execute(&state.db)
-        .await
-        .map_err(db_error)?;
-
-    Ok(Json(DeleteResponse {
-        deleted: result.rows_affected() == 1,
-    }))
+    let key = key("library", &parse_uuid(&id)?.to_string());
+    for _ in 0..RETRIES {
+        let Some(record) = state.db.get(&key).await? else {
+            return Ok(Json(DeleteResponse { deleted: false }));
+        };
+        if state.db.commit(vec![Write::delete(&key, &record)]).await? {
+            return Ok(Json(DeleteResponse { deleted: true }));
+        }
+    }
+    Err(storage::contention().into())
 }
 
 async fn borrow_resource(
@@ -1960,143 +1508,50 @@ async fn borrow_resource(
     Path(id): Path<String>,
     Json(body): Json<BorrowRequest>,
 ) -> AppResult<Json<BorrowResponse>> {
-    let id = parse_uuid(&id)?;
+    let key = key("library", &parse_uuid(&id)?.to_string());
     if body.ttl <= 0.0 {
-        return Err(AppError::new(
-            StatusCode::BAD_REQUEST,
-            "ttl must be positive",
-        ));
+        return Err(AppError::new(StatusCode::BAD_REQUEST, "ttl must be positive"));
     }
     let ttl = body.ttl.clamp(0.0, state.config.library_max_ttl_seconds);
     let wait = body.wait.clamp(0.0, state.config.library_max_wait_seconds);
-
     let deadline = Instant::now() + Duration::from_secs_f64(wait);
-    let mut rx = state.library_tx.subscribe();
-
+    let mut conflicts = 0;
     loop {
-        match try_borrow(&state, id, ttl).await? {
-            BorrowOutcome::Acquired {
-                lease,
-                position,
-                expires_at_unix,
-            } => {
-                let now = current_unix_seconds()? as i64;
+        let Some(record) = state.db.get(&key).await? else {
+            return Err(AppError::new(StatusCode::NOT_FOUND, "resource not found"));
+        };
+        let mut resource: LibraryResource = record.decode()?;
+        let now = storage::unix_millis();
+        resource.leases.retain(|_, lease| lease.expires_at_ms > now);
+        let position = resource.leases.range(..resource.count).map(|(position, _)| *position)
+            .zip(0..resource.count)
+            .find_map(|(occupied, expected)| (occupied != expected).then_some(expected))
+            .unwrap_or(resource.leases.range(..resource.count).count() as i64);
+        if position < resource.count {
+            let lease = Uuid::new_v4();
+            let expires_at_ms = now.saturating_add((ttl * 1000.0).ceil() as u64);
+            resource.leases.insert(position, LibraryLease { id: lease, expires_at_ms });
+            if state.db.commit(vec![Write::put(&key, Some(&record), &resource, None)?]).await? {
+                let expires_at_unix = ((expires_at_ms + 500) / 1000) as i64;
                 return Ok(Json(BorrowResponse {
-                    lease: lease.to_string(),
-                    position,
-                    expires_at_unix,
-                    expires_in: (expires_at_unix - now).max(0),
+                    lease: lease.to_string(), position, expires_at_unix,
+                    expires_in: (expires_at_unix - current_unix_seconds()? as i64).max(0),
                 }));
             }
-            BorrowOutcome::Missing => {
-                return Err(AppError::new(StatusCode::NOT_FOUND, "resource not found"));
+            conflicts += 1;
+            if conflicts >= RETRIES {
+                return Err(storage::contention().into());
             }
-            BorrowOutcome::Full { next_expiry } => {
-                if Instant::now() >= deadline {
-                    return Err(AppError::new(StatusCode::CONFLICT, "no resource available"));
-                }
-                let wait_deadline = match next_expiry {
-                    Some(expiry) => {
-                        let now = current_unix_seconds()? as i64;
-                        let seconds = (expiry - now).max(0) as u64;
-                        let expiry_instant = Instant::now() + Duration::from_secs(seconds);
-                        deadline.min(expiry_instant)
-                    }
-                    None => deadline,
-                };
-                if !wait_for_library_notification(&mut rx, &id.to_string(), wait_deadline).await {
-                    // timeout: take one last look
-                }
-            }
+            continue;
         }
+        if Instant::now() >= deadline {
+            return Err(AppError::new(StatusCode::CONFLICT, "no resource available"));
+        }
+        let expiry = resource.leases.range(..resource.count).map(|(_, lease)| lease.expires_at_ms).min();
+        let until = expiry.map(|ms| deadline.min(Instant::now() + Duration::from_millis(ms.saturating_sub(now)))).unwrap_or(deadline);
+        wait_for_change(&state.db, &key, Some(record.version), until).await?;
+        conflicts = 0;
     }
-}
-
-enum BorrowOutcome {
-    Acquired {
-        lease: Uuid,
-        position: i64,
-        expires_at_unix: i64,
-    },
-    Full {
-        next_expiry: Option<i64>,
-    },
-    Missing,
-}
-
-async fn try_borrow(state: &AppState, id: Uuid, ttl: f64) -> AppResult<BorrowOutcome> {
-    let mut tx = state.db.begin().await.map_err(db_error)?;
-
-    let Some(row) = sqlx::query("SELECT count FROM library_resources WHERE id = $1 FOR UPDATE")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_error)?
-    else {
-        return Ok(BorrowOutcome::Missing);
-    };
-    let count: i64 = row.get("count");
-
-    sqlx::query("DELETE FROM library_leases WHERE resource_id = $1 AND expires_at <= now()")
-        .bind(id)
-        .execute(&mut *tx)
-        .await
-        .map_err(db_error)?;
-
-    // `min(gs)` is an aggregate: it always returns exactly one row, whose value is
-    // NULL when no position is free (full pool, or count == 0 → empty series). Decode
-    // as Option<i64> with fetch_one; None means "no free slot".
-    let position = sqlx::query_scalar::<_, Option<i64>>(
-        r#"
-        SELECT min(gs)
-        FROM generate_series(0, $2 - 1) AS gs
-        WHERE NOT EXISTS (
-            SELECT 1 FROM library_leases l
-            WHERE l.resource_id = $1 AND l.position = gs
-        )
-        "#,
-    )
-    .bind(id)
-    .bind(count)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(db_error)?;
-
-    if let Some(position) = position {
-        let lease = Uuid::new_v4();
-        let row = sqlx::query(
-            r#"
-            INSERT INTO library_leases (id, resource_id, position, expires_at)
-            VALUES ($1, $2, $3, now() + ($4 * interval '1 second'))
-            RETURNING position, extract(epoch from expires_at)::bigint AS expires_at_unix
-            "#,
-        )
-        .bind(lease)
-        .bind(id)
-        .bind(position)
-        .bind(ttl)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(db_error)?;
-
-        tx.commit().await.map_err(db_error)?;
-        let expires_at_unix: i64 = row.get("expires_at_unix");
-        return Ok(BorrowOutcome::Acquired {
-            lease,
-            position,
-            expires_at_unix,
-        });
-    }
-
-    let next_expiry = sqlx::query_scalar::<_, Option<i64>>(
-        "SELECT extract(epoch from min(expires_at))::bigint FROM library_leases WHERE resource_id = $1",
-    )
-    .bind(id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(db_error)?;
-
-    Ok(BorrowOutcome::Full { next_expiry })
 }
 
 async fn return_lease(
@@ -2104,77 +1559,40 @@ async fn return_lease(
     Path(id): Path<String>,
     Json(body): Json<ReturnRequest>,
 ) -> AppResult<Json<ReturnResponse>> {
-    let id = parse_uuid(&id)?;
+    let key = key("library", &parse_uuid(&id)?.to_string());
     let lease = Uuid::parse_str(&body.lease)
         .map_err(|_| AppError::new(StatusCode::BAD_REQUEST, "lease must be a UUID"))?;
-
-    let result = sqlx::query(
-        "DELETE FROM library_leases WHERE id = $1 AND resource_id = $2 AND expires_at > now() RETURNING id",
-    )
-    .bind(lease)
-    .bind(id)
-    .execute(&state.db)
-    .await
-    .map_err(db_error)?;
-
-    let returned = result.rows_affected() == 1;
-    if returned {
-        notify_library(&state, &id.to_string()).await;
-    }
-
-    Ok(Json(ReturnResponse { returned }))
-}
-
-async fn notify_library(state: &AppState, id: &str) {
-    let _ = state.library_tx.send(id.to_owned());
-    if let Err(err) = sqlx::query("SELECT pg_notify($1, $2)")
-        .bind(LIBRARY_NOTIFY_CHANNEL)
-        .bind(id)
-        .execute(&state.db)
-        .await
-    {
-        error!(%err, "library notification failed");
-    }
-}
-
-async fn library_notification_worker(database_url: String, library_tx: broadcast::Sender<String>) {
-    loop {
-        match PgListener::connect(&database_url).await {
-            Ok(mut listener) => {
-                if let Err(err) = listener.listen(LIBRARY_NOTIFY_CHANNEL).await {
-                    error!(%err, "failed to listen for library notifications");
-                } else {
-                    while let Ok(notification) = listener.recv().await {
-                        let _ = library_tx.send(notification.payload().to_owned());
-                    }
-                }
-            }
-            Err(err) => {
-                error!(%err, "failed to connect library notification listener");
-            }
-        }
-
-        tokio::time::sleep(Duration::from_secs(1)).await;
-    }
-}
-
-async fn wait_for_library_notification(
-    library_rx: &mut broadcast::Receiver<String>,
-    resource_id: &str,
-    deadline: Instant,
-) -> bool {
-    loop {
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            return false;
+    for _ in 0..RETRIES {
+        let Some(record) = state.db.get(&key).await? else {
+            return Ok(Json(ReturnResponse { returned: false }));
         };
-
-        match tokio::time::timeout(remaining, library_rx.recv()).await {
-            Ok(Ok(notified_id)) if notified_id == resource_id => return true,
-            Ok(Ok(_)) => {}
-            Ok(Err(broadcast::error::RecvError::Lagged(_))) => return true,
-            Ok(Err(broadcast::error::RecvError::Closed)) | Err(_) => return false,
+        let mut resource: LibraryResource = record.decode()?;
+        let now = storage::unix_millis();
+        let position = resource.leases.iter().find_map(|(position, value)| {
+            (value.id == lease && value.expires_at_ms > now).then_some(*position)
+        });
+        let Some(position) = position else {
+            return Ok(Json(ReturnResponse { returned: false }));
+        };
+        resource.leases.remove(&position);
+        if state.db.commit(vec![Write::put(&key, Some(&record), &resource, None)?]).await? {
+            return Ok(Json(ReturnResponse { returned: true }));
         }
     }
+    Err(storage::contention().into())
+}
+
+async fn wait_for_change(db: &Store, key: &str, version: Option<String>, deadline: Instant) -> AppResult<()> {
+    let Ok(watch) = tokio::time::timeout_at(deadline, db.watch_version(key)).await else {
+        return Ok(());
+    };
+    let mut watch = watch?;
+    while let Ok(Some(update)) = tokio::time::timeout_at(deadline, watch.next()).await {
+        if update?.value != version {
+            return Ok(());
+        }
+    }
+    Ok(())
 }
 
 fn docs_html_response() -> Response {
@@ -2242,27 +1660,11 @@ async fn create_email_alias(
         other => other.map(|days| days as i32),
     };
 
-    let expires_at_unix = sqlx::query_scalar::<_, Option<i64>>(
-        r#"
-        INSERT INTO email_aliases (alias, email, expires_at)
-        VALUES (
-            $1, $2,
-            CASE WHEN $3::int IS NULL THEN NULL ELSE now() + ($3::int * interval '1 day') END
-        )
-        RETURNING extract(epoch from expires_at)::bigint
-        "#,
-    )
-    .bind(&alias)
-    .bind(&email)
-    .bind(expiry_days)
-    .fetch_one(&state.db)
-    .await
-    .map_err(|err| match err {
-        sqlx::Error::Database(db_err) if db_err.is_unique_violation() => {
-            AppError::new(StatusCode::CONFLICT, "alias is already taken")
-        }
-        err => db_error(err),
-    })?;
+    let expires_at_unix = expiry_days.map(|days| storage::unix_seconds() as i64 + i64::from(days) * 86_400);
+    let value = EmailAlias { email, last_received_at_unix: None, expires_at_unix };
+    if !state.db.add_email_alias(&alias, &value).await? {
+        return Err(AppError::new(StatusCode::CONFLICT, "alias is already taken"));
+    }
 
     record_stat_soon(&state, StatKind::Alias, None);
 
@@ -2284,22 +1686,9 @@ async fn delete_email_alias(
 ) -> AppResult<Json<EmailAliasResponse>> {
     let email = email_for_key(&state, &body.key).await?;
     let alias = normalize_email_alias(&alias)?;
-    let Some(row) = sqlx::query(
-        r#"
-        DELETE FROM email_aliases
-        WHERE alias = $1 AND email = $2
-        RETURNING alias
-        "#,
-    )
-    .bind(&alias)
-    .bind(&email)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(db_error)?
-    else {
+    if !state.db.delete_email_alias(&alias, &email).await? {
         return Err(AppError::new(StatusCode::NOT_FOUND, "alias not found"));
-    };
-    let alias = row.get::<String, _>("alias");
+    }
 
     Ok(Json(EmailAliasResponse {
         address: email_alias_address(&alias),
@@ -2323,31 +1712,14 @@ async fn update_email_alias(
         other => other,
     };
 
-    let Some(row) = sqlx::query(
-        r#"
-        UPDATE email_aliases
-        SET expires_at = CASE WHEN $3::bigint IS NULL THEN NULL ELSE to_timestamp($3::bigint) END
-        WHERE alias = $1 AND email = $2
-        RETURNING extract(epoch from last_received_at)::bigint AS last_received_at_unix,
-                  extract(epoch from expires_at)::bigint AS expires_at_unix
-        "#,
-    )
-    .bind(&alias)
-    .bind(&email)
-    .bind(expires_at_unix)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(db_error)?
-    else {
+    let Some(value) = state.db.edit_email_alias(&alias, |value| {
+        if value.email != email { return false; }
+        value.expires_at_unix = expires_at_unix;
+        true
+    }).await? else {
         return Err(AppError::new(StatusCode::NOT_FOUND, "alias not found"));
     };
-
-    Ok(Json(EmailAliasResponse {
-        address: email_alias_address(&alias),
-        alias,
-        last_received_at_unix: row.get::<Option<i64>, _>("last_received_at_unix"),
-        expires_at_unix: row.get::<Option<i64>, _>("expires_at_unix"),
-    }))
+    Ok(Json(email_alias_response(alias, value)))
 }
 
 async fn delete_email_magic_link(
@@ -2356,74 +1728,29 @@ async fn delete_email_magic_link(
     Json(body): Json<EmailMagicLinkDeleteRequest>,
 ) -> AppResult<Json<EmailMagicLinkResponse>> {
     let email = email_for_key(&state, &body.key).await?;
-    let current_hash = email_key_hash(&body.key)?;
-    let Some(row) = sqlx::query(
-        r#"
-        UPDATE email_login_keys
-        SET revoked_at = COALESCE(revoked_at, now())
-        WHERE id = $1 AND email = $2
-        RETURNING id,
-                  extract(epoch from created_at)::bigint AS created_at_unix,
-                  extract(epoch from last_used_at)::bigint AS last_used_at_unix,
-                  extract(epoch from expires_at)::bigint AS expires_at_unix,
-                  token_hash = $3 AS current
-        "#,
-    )
-    .bind(&id)
-    .bind(&email)
-    .bind(&current_hash)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(db_error)?
-    else {
+    let current_hash = URL_SAFE_NO_PAD.encode(email_key_hash(&body.key)?);
+    let Some((hash, link)) = state.db.revoke_magic_link(&id, &email).await? else {
         return Err(AppError::new(StatusCode::NOT_FOUND, "magic link not found"));
     };
-
-    Ok(Json(email_magic_link_from_row(row)))
+    Ok(Json(email_magic_link_response(link, hash == current_hash)))
 }
 
 async fn insert_alias(state: &AppState, target: &str) -> AppResult<String> {
-    for _ in 0..4 {
+    let target_key = key("callback-target", &URL_SAFE_NO_PAD.encode(Sha256::digest(target.as_bytes())));
+    for _ in 0..RETRIES {
+        if let Some(old) = state.db.get(&target_key).await? {
+            return Ok(old.decode()?);
+        }
         let alias = random_alias_id()?;
-        let existing_or_inserted = sqlx::query_scalar::<_, String>(
-            r#"
-            WITH inserted AS (
-                INSERT INTO aliases (id, target)
-                VALUES ($1, $2)
-                ON CONFLICT DO NOTHING
-                RETURNING id
-            )
-            SELECT id FROM inserted
-            UNION ALL
-            SELECT id FROM aliases WHERE target = $2
-            LIMIT 1
-            "#,
-        )
-        .bind(&alias)
-        .bind(target)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(db_error)?;
-
-        if let Some(alias) = existing_or_inserted {
+        let writes = vec![
+            Write::put(&key("callback", &alias), None, &target, None)?,
+            Write::put(&target_key, None, &alias, None)?,
+        ];
+        if state.db.commit(writes).await? {
             return Ok(alias);
         }
     }
-
-    let alias = random_alias_id()?;
-    sqlx::query_scalar::<_, String>(
-        r#"
-            INSERT INTO aliases (id, target)
-            VALUES ($1, $2)
-            ON CONFLICT (target) DO UPDATE SET target = aliases.target
-            RETURNING id
-        "#,
-    )
-    .bind(alias)
-    .bind(target)
-    .fetch_one(&state.db)
-    .await
-    .map_err(db_error)
+    Err(storage::contention().into())
 }
 
 async fn alias_redirect(
@@ -2431,16 +1758,10 @@ async fn alias_redirect(
     Path(alias): Path<String>,
     RawQuery(raw_query): RawQuery,
 ) -> AppResult<Response> {
-    let Some(row) = sqlx::query("SELECT target FROM aliases WHERE id = $1")
-        .bind(&alias)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(db_error)?
-    else {
+    let Some(record) = state.db.get(&key("callback", &alias)).await? else {
         return Err(AppError::new(StatusCode::NOT_FOUND, "alias not found"));
     };
-
-    let mut target = parse_callback_target(row.get::<String, _>("target").as_str())?;
+    let mut target = parse_callback_target(&record.decode::<String>()?)?;
     append_query_params(&mut target, raw_query.as_deref());
     let response = redirect(target.as_str())?;
     record_stat_soon(&state, StatKind::Redirect, None);
@@ -2505,103 +1826,68 @@ async fn create_secret(
     ))
 }
 
-async fn insert_secret(
-    state: &AppState,
-    ciphertext: &[u8],
+#[derive(Serialize, Deserialize)]
+struct SecretRecord {
+    ciphertext: String,
     auto_destroy: bool,
-    ttl_hours: u64,
-) -> AppResult<String> {
+    created_at_unix: u64,
+    expires_at_unix: u64,
+}
+
+async fn insert_secret(state: &AppState, ciphertext: &[u8], auto_destroy: bool, ttl_hours: u64) -> AppResult<String> {
+    let now = current_unix_seconds()?;
+    let expires_at = now.saturating_add(ttl_hours.saturating_mul(3600));
+    let value = SecretRecord { ciphertext: URL_SAFE_NO_PAD.encode(ciphertext), auto_destroy, created_at_unix: now, expires_at_unix: expires_at };
     for _ in 0..4 {
         let id = random_secret_id()?;
-        let inserted = sqlx::query_scalar::<_, String>(
-            r#"
-            INSERT INTO secrets (id, ciphertext, auto_destroy, expires_at)
-            VALUES ($1, $2, $3, now() + make_interval(hours => $4::int))
-            ON CONFLICT DO NOTHING
-            RETURNING id
-            "#,
-        )
-        .bind(&id)
-        .bind(ciphertext)
-        .bind(auto_destroy)
-        .bind(ttl_hours as i32)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(db_error)?;
-
-        if let Some(id) = inserted {
+        let write = Write::put(&key("secret", &id), None, &value, Some(expires_at as f64 * 1000.0))?;
+        if state.db.commit(vec![write]).await? {
             return Ok(id);
         }
     }
+    Err(storage::contention().into())
+}
 
-    Err(AppError::new(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "failed to generate a unique secret id",
-    ))
+fn secret_gone() -> AppError {
+    AppError::new(StatusCode::GONE, "secret has already been read or has expired")
 }
 
 async fn read_secret_content(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> AppResult<(StatusCode, HeaderMap, Json<SecretContentResponse>)> {
-    let row = sqlx::query(
-        r#"
-        DELETE FROM secrets
-        WHERE id = $1 AND expires_at > now() AND auto_destroy = true
-        RETURNING ciphertext, auto_destroy, extract(epoch from created_at)::bigint AS created_at_unix, extract(epoch from expires_at)::bigint AS expires_at_unix
-        "#,
-    )
-    .bind(&id)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(db_error)?;
-
-    let row = match row {
-        Some(row) => row,
-        None => sqlx::query(
-            r#"
-            SELECT ciphertext, auto_destroy, extract(epoch from created_at)::bigint AS created_at_unix, extract(epoch from expires_at)::bigint AS expires_at_unix
-            FROM secrets
-            WHERE id = $1 AND expires_at > now() AND auto_destroy = false
-            "#,
-        )
-        .bind(&id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(db_error)?
-        .ok_or_else(|| AppError::new(StatusCode::GONE, "secret has already been read or has expired"))?,
-    };
-
-    record_stat_soon(&state, StatKind::Secret, None);
-    let mut headers = HeaderMap::new();
-    headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
-    Ok((
-        StatusCode::OK,
-        headers,
-        Json(SecretContentResponse {
-            ciphertext: URL_SAFE_NO_PAD.encode(row.get::<Vec<u8>, _>("ciphertext")),
-            created_at_unix: row.get::<i64, _>("created_at_unix") as u64,
-            expires_at_unix: row.get::<i64, _>("expires_at_unix") as u64,
-            auto_destroy: row.get::<bool, _>("auto_destroy"),
-        }),
-    ))
+    let key = key("secret", &id);
+    for _ in 0..RETRIES {
+        let record = state.db.get(&key).await?.ok_or_else(secret_gone)?;
+        let value: SecretRecord = record.decode()?;
+        if value.expires_at_unix <= current_unix_seconds()? {
+            return Err(secret_gone());
+        }
+        if value.auto_destroy && !state.db.commit(vec![Write::delete(&key, &record)]).await? {
+            continue;
+        }
+        record_stat_soon(&state, StatKind::Secret, None);
+        let mut headers = HeaderMap::new();
+        headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+        return Ok((StatusCode::OK, headers, Json(SecretContentResponse {
+            ciphertext: value.ciphertext,
+            created_at_unix: value.created_at_unix,
+            expires_at_unix: value.expires_at_unix,
+            auto_destroy: value.auto_destroy,
+        })));
+    }
+    Err(storage::contention().into())
 }
 
 async fn burn_secret(State(state): State<AppState>, Path(id): Path<String>) -> AppResult<StatusCode> {
-    let deleted = sqlx::query("DELETE FROM secrets WHERE id = $1 RETURNING id")
-        .bind(&id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(db_error)?;
-
-    if deleted.is_none() {
-        return Err(AppError::new(
-            StatusCode::GONE,
-            "secret has already been read or has expired",
-        ));
+    let key = key("secret", &id);
+    for _ in 0..RETRIES {
+        let record = state.db.get(&key).await?.ok_or_else(secret_gone)?;
+        if state.db.commit(vec![Write::delete(&key, &record)]).await? {
+            return Ok(StatusCode::NO_CONTENT);
+        }
     }
-
-    Ok(StatusCode::NO_CONTENT)
+    Err(storage::contention().into())
 }
 
 async fn enqueue_inbox(
@@ -2783,81 +2069,45 @@ async fn enqueue_request(
     ))
 }
 
-async fn insert_inbox_messages(
-    state: &AppState,
-    id: &str,
-    messages: &[(String, Vec<u8>)],
-) -> AppResult<()> {
-    let mut tx = state.db.begin().await.map_err(db_error)?;
-    let mut inbox_keys = messages
-        .iter()
-        .map(|(inbox_key, _)| inbox_key.clone())
-        .collect::<Vec<_>>();
-    inbox_keys.sort();
+#[derive(Serialize, Deserialize)]
+struct InboxEntry {
+    id: String,
+    created_at_us: i64,
+    lease_until_ms: Option<u64>,
+    sealed_len: usize,
+    body_version: String,
+}
 
-    for inbox_key in &inbox_keys {
-        sqlx::query(
-            r#"
-            INSERT INTO inbox_counts (inbox_key, count)
-            VALUES ($1, 0)
-            ON CONFLICT (inbox_key)
-            DO NOTHING
-            "#,
-        )
-        .bind(inbox_key)
-        .execute(&mut *tx)
-        .await
-        .map_err(db_error)?;
-    }
+fn inbox_body_key(inbox: &str, id: &str) -> String {
+    key("inbox-message", &format!("{inbox}:{id}"))
+}
 
-    for inbox_key in &inbox_keys {
-        let count = sqlx::query_scalar::<_, i64>(
-            "SELECT count FROM inbox_counts WHERE inbox_key = $1 FOR UPDATE",
-        )
-        .bind(inbox_key)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(db_error)?;
-
-        if count as usize >= state.config.max_requests {
-            return Err(AppError::new(StatusCode::CONFLICT, "inbox is full"));
+async fn insert_inbox_messages(state: &AppState, id: &str, messages: &[(String, Vec<u8>)]) -> AppResult<()> {
+    let keys = messages.iter().map(|(inbox, _)| key("inbox", inbox)).collect::<Vec<_>>();
+    for _ in 0..RETRIES {
+        let records = state.db.read(&keys).await?;
+        let mut writes = Vec::with_capacity(messages.len() * 2);
+        let created_at_us = SystemTime::now().duration_since(UNIX_EPOCH).map_err(internal)?.as_micros() as i64;
+        for (((inbox, sealed), storage_key), record) in messages.iter().zip(&keys).zip(&records) {
+            let mut entries: Vec<InboxEntry> = decode(record.as_ref())?.unwrap_or_default();
+            if entries.len() >= state.config.max_requests {
+                return Err(AppError::new(StatusCode::CONFLICT, "inbox is full"));
+            }
+            if entries.iter().any(|entry| entry.id == id) {
+                continue;
+            }
+            let body = Write::put(&inbox_body_key(inbox, id), None, &URL_SAFE_NO_PAD.encode(sealed), None)?;
+            entries.push(InboxEntry { id: id.to_owned(), created_at_us, lease_until_ms: None,
+                sealed_len: sealed.len(), body_version: body.version().unwrap().to_owned() });
+            entries.sort_unstable_by(|left, right| (left.created_at_us, &left.id).cmp(&(right.created_at_us, &right.id)));
+            writes.push(body);
+            writes.push(Write::put(storage_key, record.as_ref(), &entries, None)?);
+        }
+        if state.db.commit(writes).await? {
+            return Ok(());
         }
     }
-
-    let mut inserted_keys = Vec::with_capacity(messages.len());
-    for (inbox_key, sealed) in messages {
-        let result = sqlx::query(
-            r#"
-            INSERT INTO inbox_messages (inbox_key, id, sealed)
-            VALUES ($1, $2, $3)
-            ON CONFLICT (inbox_key, id) DO NOTHING
-            "#,
-        )
-        .bind(inbox_key)
-        .bind(id)
-        .bind(sealed)
-        .execute(&mut *tx)
-        .await
-        .map_err(db_error)?;
-
-        if result.rows_affected() == 1 {
-            inserted_keys.push(inbox_key.clone());
-        }
-    }
-
-    for inbox_key in &inserted_keys {
-        sqlx::query("UPDATE inbox_counts SET count = count + 1 WHERE inbox_key = $1")
-            .bind(inbox_key)
-            .execute(&mut *tx)
-            .await
-            .map_err(db_error)?;
-    }
-
-    tx.commit().await.map_err(db_error)?;
-    for inbox_key in inserted_keys {
-        notify_inbox(state, &inbox_key).await;
-    }
-    Ok(())
+    Err(storage::contention().into())
 }
 
 async fn stats(State(state): State<AppState>) -> AppResult<Json<StatsResponse>> {
@@ -3001,548 +2251,181 @@ async fn release_inbox(
         .map_err(|_| AppError::new(StatusCode::BAD_REQUEST, "invalid request body"))?;
     validate_batch_ids(&request.ids)?;
     let (released, missing) = release_messages(&state, &key_suffix, &request.ids).await?;
-    if released > 0 {
-        notify_inbox(&state, &key_suffix).await;
-    }
     Ok(Json(ReleaseResponse { released, missing }))
 }
 
-async fn peek_messages(
-    state: &AppState,
-    inbox_key: &str,
-    limit: usize,
-    cursor: Option<&Cursor>,
-) -> AppResult<MessagePage> {
-    let cursor_us = cursor.map(|cursor| cursor.created_at_us);
-    let cursor_id = cursor.map(|cursor| cursor.id.as_str());
-    let rows = sqlx::query(
-        r#"
-        WITH ready AS (
-            SELECT id,
-                   sealed,
-                   created_at,
-                   floor(extract(epoch from created_at) * 1000000)::bigint AS created_at_us
-            FROM inbox_messages
-            WHERE inbox_key = $1
-              AND (lease_until IS NULL OR lease_until <= now())
-        )
-        SELECT id, sealed, created_at_us
-        FROM ready
-        WHERE $3::bigint IS NULL
-           OR created_at_us > $3
-           OR (created_at_us = $3 AND id > $4::text)
-        ORDER BY created_at ASC, id ASC
-        LIMIT $2
-        "#,
-    )
-    .bind(inbox_key)
-    .bind(limit as i64)
-    .bind(cursor_us)
-    .bind(cursor_id)
-    .fetch_all(&state.db)
-    .await
-    .map_err(db_error)?;
-
-    Ok(page_from_rows(rows, cursor))
+fn ready_entries(entries: &[InboxEntry], limit: usize, cursor: Option<&Cursor>) -> Vec<usize> {
+    let now = storage::unix_millis();
+    let mut used = 0;
+    entries.iter().enumerate().filter(|(_, entry)| {
+        entry.lease_until_ms.is_none_or(|until| until <= now) &&
+            cursor.is_none_or(|cursor| (entry.created_at_us, &entry.id) > (cursor.created_at_us, &cursor.id))
+    }).take(limit).take_while(|(_, entry)| {
+        used += inbox_item_cost(&entry.id, entry.sealed_len);
+        used <= inbox_item_budget()
+    }).map(|(index, _)| index).collect()
 }
 
-async fn claim_once(
-    state: &AppState,
-    inbox_key: &str,
-    limit: usize,
-) -> AppResult<Vec<MessageEnvelope>> {
-    let mut tx = state.db.begin().await.map_err(db_error)?;
-    let rows = sqlx::query(
-        r#"
-        WITH candidates AS (
-            SELECT id, sealed, created_at
-            FROM inbox_messages
-            WHERE inbox_key = $1
-              AND (lease_until IS NULL OR lease_until <= now())
-            ORDER BY created_at ASC, id ASC
-            LIMIT $2
-            FOR UPDATE SKIP LOCKED
-        ),
-        sized AS (
-            SELECT id, sealed,
-                   sum(length(id) + ((length(sealed) * 4 + 2) / 3) + 64)
-                   OVER (ORDER BY created_at ASC, id ASC) AS used
-            FROM candidates
-        ),
-        chosen AS (
-            SELECT id, sealed
-            FROM sized
-            WHERE used <= $3
-        ),
-        updated AS (
-            UPDATE inbox_messages m
-            SET lease_until = now() + ($4::double precision * interval '1 second')
-            FROM chosen
-            WHERE m.inbox_key = $1 AND m.id = chosen.id
-            RETURNING m.id, m.sealed
-        )
-        SELECT id, sealed FROM updated
-        "#,
-    )
-    .bind(inbox_key)
-    .bind(limit as i64)
-    .bind(inbox_item_budget() as i64)
-    .bind(CLAIM_RECOVERY_SECONDS as f64)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(db_error)?;
-    tx.commit().await.map_err(db_error)?;
-
-    Ok(envelopes_from_rows(rows))
-}
-
-async fn ack_messages(
-    state: &AppState,
-    inbox_key: &str,
-    ids: &[String],
-) -> AppResult<(usize, Vec<String>)> {
-    let mut tx = state.db.begin().await.map_err(db_error)?;
-    let rows = sqlx::query(
-        r#"
-        DELETE FROM inbox_messages
-        WHERE inbox_key = $1 AND id = ANY($2)
-        RETURNING id
-        "#,
-    )
-    .bind(inbox_key)
-    .bind(ids)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(db_error)?;
-
-    let acked = rows.len();
-    if acked > 0 {
-        sqlx::query(
-            r#"
-            UPDATE inbox_counts
-            SET count = GREATEST(count - $2, 0::bigint)
-            WHERE inbox_key = $1
-            "#,
-        )
-        .bind(inbox_key)
-        .bind(acked as i64)
-        .execute(&mut *tx)
-        .await
-        .map_err(db_error)?;
+async fn read_inbox_bodies(db: &Store, inbox: &str, entries: &[InboxEntry], selected: &[usize]) -> AppResult<Option<Vec<MessageEnvelope>>> {
+    let keys = selected.iter().map(|&index| inbox_body_key(inbox, &entries[index].id)).collect::<Vec<_>>();
+    let records = db.read(&keys).await?;
+    let mut items = Vec::with_capacity(selected.len());
+    for (&index, record) in selected.iter().zip(records) {
+        let Some(record) = record else { return Ok(None) };
+        items.push(MessageEnvelope { id: entries[index].id.clone(), sealed: record.decode()? });
     }
-
-    tx.commit().await.map_err(db_error)?;
-    Ok(batch_result(ids, rows))
+    Ok(Some(items))
 }
 
-async fn release_messages(
-    state: &AppState,
-    inbox_key: &str,
-    ids: &[String],
-) -> AppResult<(usize, Vec<String>)> {
-    let rows = sqlx::query(
-        r#"
-        UPDATE inbox_messages
-        SET lease_until = NULL
-        WHERE inbox_key = $1 AND id = ANY($2)
-        RETURNING id
-        "#,
-    )
-    .bind(inbox_key)
-    .bind(ids)
-    .fetch_all(&state.db)
-    .await
-    .map_err(db_error)?;
-
-    Ok(batch_result(ids, rows))
+async fn peek_messages(state: &AppState, inbox: &str, limit: usize, cursor: Option<&Cursor>) -> AppResult<MessagePage> {
+    let key = key("inbox", inbox);
+    for _ in 0..RETRIES {
+        let record = state.db.get(&key).await?;
+        let entries: Vec<InboxEntry> = decode(record.as_ref())?.unwrap_or_default();
+        let selected = ready_entries(&entries, limit, cursor);
+        if let Some(items) = read_inbox_bodies(&state.db, inbox, &entries, &selected).await? {
+            let cursor = selected.last().map(|&index| encode_cursor(&Cursor {
+                created_at_us: entries[index].created_at_us, id: entries[index].id.clone(),
+            })).or_else(|| cursor.map(encode_cursor));
+            return Ok(MessagePage { items, cursor });
+        }
+    }
+    Err(storage::contention().into())
 }
 
-async fn long_poll_peek(
-    state: &AppState,
-    inbox_key: &str,
-    limit: usize,
-    cursor: Option<&Cursor>,
-) -> AppResult<MessagePage> {
+async fn claim_once(state: &AppState, inbox: &str, limit: usize) -> AppResult<Vec<MessageEnvelope>> {
+    let key = key("inbox", inbox);
+    for _ in 0..RETRIES {
+        let Some(record) = state.db.get(&key).await? else { return Ok(Vec::new()) };
+        let mut entries: Vec<InboxEntry> = record.decode()?;
+        let selected = ready_entries(&entries, limit, None);
+        if selected.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(items) = read_inbox_bodies(&state.db, inbox, &entries, &selected).await? else { continue };
+        let until = storage::unix_millis() + CLAIM_RECOVERY_SECONDS * 1000;
+        for index in selected {
+            entries[index].lease_until_ms = Some(until);
+        }
+        if state.db.commit(vec![Write::put(&key, Some(&record), &entries, None)?]).await? {
+            return Ok(items);
+        }
+    }
+    Err(storage::contention().into())
+}
+
+async fn ack_messages(state: &AppState, inbox: &str, ids: &[String]) -> AppResult<(usize, Vec<String>)> {
+    update_inbox(state, inbox, ids, true).await
+}
+
+async fn release_messages(state: &AppState, inbox: &str, ids: &[String]) -> AppResult<(usize, Vec<String>)> {
+    update_inbox(state, inbox, ids, false).await
+}
+
+async fn update_inbox(state: &AppState, inbox: &str, ids: &[String], ack: bool) -> AppResult<(usize, Vec<String>)> {
+    let key = key("inbox", inbox);
+    let requested: HashSet<_> = ids.iter().collect();
+    for _ in 0..RETRIES {
+        let Some(record) = state.db.get(&key).await? else { return Ok((0, ids.to_vec())) };
+        let mut entries: Vec<InboxEntry> = record.decode()?;
+        let mut writes = Vec::new();
+        let mut found = HashSet::new();
+        entries.retain_mut(|entry| {
+            if !requested.contains(&entry.id) {
+                return true;
+            }
+            found.insert(entry.id.clone());
+            if ack {
+                writes.push(Write::delete_version(&inbox_body_key(inbox, &entry.id), &entry.body_version));
+                false
+            } else {
+                entry.lease_until_ms = None;
+                true
+            }
+        });
+        let missing = ids.iter().filter(|id| !found.contains(*id)).cloned().collect();
+        if found.is_empty() {
+            return Ok((0, missing));
+        }
+        writes.push(Write::put(&key, Some(&record), &entries, None)?);
+        if state.db.commit(writes).await? {
+            return Ok((found.len(), missing));
+        }
+    }
+    Err(storage::contention().into())
+}
+
+async fn long_poll_peek(state: &AppState, inbox: &str, limit: usize, cursor: Option<&Cursor>) -> AppResult<MessagePage> {
     let deadline = Instant::now() + Duration::from_secs_f64(state.config.long_poll_seconds);
-    let mut inbox_rx = state.inbox_tx.subscribe();
+    let key = key("inbox", inbox);
     loop {
-        let page = peek_messages(state, inbox_key, limit, cursor).await?;
+        let baseline = state.db.get(&key).await?.map(|record| record.version);
+        let page = peek_messages(state, inbox, limit, cursor).await?;
         if !page.items.is_empty() || Instant::now() >= deadline {
             return Ok(page);
         }
-        if !wait_for_inbox_notification(&mut inbox_rx, inbox_key, deadline).await {
-            return peek_messages(state, inbox_key, limit, cursor).await;
-        }
+        wait_for_change(&state.db, &key, baseline, deadline).await?;
     }
 }
 
-async fn long_poll_claim(
-    state: &AppState,
-    inbox_key: &str,
-    limit: usize,
-) -> AppResult<Vec<MessageEnvelope>> {
+async fn long_poll_claim(state: &AppState, inbox: &str, limit: usize) -> AppResult<Vec<MessageEnvelope>> {
     let deadline = Instant::now() + Duration::from_secs_f64(state.config.long_poll_seconds);
-    let mut inbox_rx = state.inbox_tx.subscribe();
+    let key = key("inbox", inbox);
     loop {
-        let items = claim_once(state, inbox_key, limit).await?;
+        let baseline = state.db.get(&key).await?.map(|record| record.version);
+        let items = claim_once(state, inbox, limit).await?;
         if !items.is_empty() || Instant::now() >= deadline {
             return Ok(items);
         }
-        if !wait_for_inbox_notification(&mut inbox_rx, inbox_key, deadline).await {
-            return claim_once(state, inbox_key, limit).await;
-        }
+        wait_for_change(&state.db, &key, baseline, deadline).await?;
     }
-}
-
-fn envelopes_from_rows(rows: Vec<sqlx::postgres::PgRow>) -> Vec<MessageEnvelope> {
-    let mut items = Vec::with_capacity(rows.len());
-    let mut used = 0usize;
-
-    for row in rows {
-        let id = row.get::<String, _>("id");
-        let sealed = row.get::<Vec<u8>, _>("sealed");
-        let cost = inbox_item_cost(&id, sealed.len());
-        if used + cost > inbox_item_budget() {
-            break;
-        }
-        used += cost;
-        items.push(MessageEnvelope {
-            id,
-            sealed: URL_SAFE_NO_PAD.encode(sealed),
-        });
-    }
-
-    items
-}
-
-fn page_from_rows(rows: Vec<sqlx::postgres::PgRow>, cursor: Option<&Cursor>) -> MessagePage {
-    let mut items = Vec::with_capacity(rows.len());
-    let mut cursor = cursor.map(encode_cursor);
-    let mut used = 0usize;
-
-    for row in rows {
-        let id = row.get::<String, _>("id");
-        let sealed = row.get::<Vec<u8>, _>("sealed");
-        let cost = inbox_item_cost(&id, sealed.len());
-        if used + cost > inbox_item_budget() {
-            break;
-        }
-        used += cost;
-        cursor = Some(encode_cursor(&Cursor {
-            created_at_us: row.get::<i64, _>("created_at_us"),
-            id: id.clone(),
-        }));
-        items.push(MessageEnvelope {
-            id,
-            sealed: URL_SAFE_NO_PAD.encode(sealed),
-        });
-    }
-
-    MessagePage { items, cursor }
-}
-
-async fn wait_for_inbox_notification(
-    inbox_rx: &mut broadcast::Receiver<String>,
-    inbox_key: &str,
-    deadline: Instant,
-) -> bool {
-    loop {
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            return false;
-        };
-
-        match tokio::time::timeout(remaining, inbox_rx.recv()).await {
-            Ok(Ok(notified_key)) if notified_key == inbox_key => return true,
-            Ok(Ok(_)) => {}
-            Ok(Err(broadcast::error::RecvError::Lagged(_))) => return true,
-            Ok(Err(broadcast::error::RecvError::Closed)) | Err(_) => return false,
-        }
-    }
-}
-
-async fn notify_inbox(state: &AppState, inbox_key: &str) {
-    let _ = state.inbox_tx.send(inbox_key.to_owned());
-    if let Err(err) = sqlx::query("SELECT pg_notify($1, $2)")
-        .bind(INBOX_NOTIFY_CHANNEL)
-        .bind(inbox_key)
-        .execute(&state.db)
-        .await
-    {
-        error!(%err, "inbox notification failed");
-    }
-}
-
-fn batch_result(ids: &[String], rows: Vec<sqlx::postgres::PgRow>) -> (usize, Vec<String>) {
-    let found = rows
-        .into_iter()
-        .map(|row| row.get::<String, _>("id"))
-        .collect::<HashSet<_>>();
-    let missing = ids
-        .iter()
-        .filter(|id| !found.contains(*id))
-        .cloned()
-        .collect::<Vec<_>>();
-    (found.len(), missing)
 }
 
 async fn load_stats(state: &AppState) -> AppResult<StatsResponse> {
     let now = current_unix_seconds()?;
-    let hour_buckets = recent_buckets(hour_bucket(now), STATS_HOURS);
-    let day_buckets = recent_buckets(day_bucket(now), STATS_DAYS);
-
-    let last_48_hours = StatCounts {
-        redirects: count_total(
-            &state.db,
-            StatKind::Redirect,
-            StatPeriod::Hour,
-            &hour_buckets,
-        )
-        .await?,
-        inboxes: count_total(&state.db, StatKind::Inbox, StatPeriod::Hour, &hour_buckets).await?,
-        inboxed_messages: count_total(
-            &state.db,
-            StatKind::Message,
-            StatPeriod::Hour,
-            &hour_buckets,
-        )
-        .await?,
-        aliases: count_total(&state.db, StatKind::Alias, StatPeriod::Hour, &hour_buckets).await?,
-        forwarded: count_total(
-            &state.db,
-            StatKind::Forward,
-            StatPeriod::Hour,
-            &hour_buckets,
-        )
-        .await?,
-        secrets: count_total(&state.db, StatKind::Secret, StatPeriod::Hour, &hour_buckets).await?,
-        favicons: count_total(&state.db, StatKind::Favicon, StatPeriod::Hour, &hour_buckets)
-            .await?,
-        fonts: count_total(&state.db, StatKind::Font, StatPeriod::Hour, &hour_buckets).await?,
-        shots: count_total(&state.db, StatKind::Shot, StatPeriod::Hour, &hour_buckets).await?,
-    };
-    let last_30_days = StatCounts {
-        redirects: count_total(&state.db, StatKind::Redirect, StatPeriod::Day, &day_buckets)
-            .await?,
-        inboxes: count_total(&state.db, StatKind::Inbox, StatPeriod::Day, &day_buckets).await?,
-        inboxed_messages: count_total(&state.db, StatKind::Message, StatPeriod::Day, &day_buckets)
-            .await?,
-        aliases: count_total(&state.db, StatKind::Alias, StatPeriod::Day, &day_buckets).await?,
-        forwarded: count_total(&state.db, StatKind::Forward, StatPeriod::Day, &day_buckets).await?,
-        secrets: count_total(&state.db, StatKind::Secret, StatPeriod::Day, &day_buckets).await?,
-        favicons: count_total(&state.db, StatKind::Favicon, StatPeriod::Day, &day_buckets).await?,
-        fonts: count_total(&state.db, StatKind::Font, StatPeriod::Day, &day_buckets).await?,
-        shots: count_total(&state.db, StatKind::Shot, StatPeriod::Day, &day_buckets).await?,
-    };
-
-    let hourly = stat_buckets(&state.db, hour_buckets, 3600, StatPeriod::Hour).await?;
-    let daily = stat_buckets(&state.db, day_buckets, 86_400, StatPeriod::Day).await?;
-
+    let hourly = stat_buckets(&state.db, recent_buckets(hour_bucket(now), STATS_HOURS), 3600, StatPeriod::Hour).await?;
+    let daily = stat_buckets(&state.db, recent_buckets(day_bucket(now), STATS_DAYS), 86_400, StatPeriod::Day).await?;
     Ok(StatsResponse {
-        now_unix: now,
-        last_48_hours,
-        last_30_days,
-        hourly,
-        daily,
+        now_unix: now, last_48_hours: hourly.0, last_30_days: daily.0, hourly: hourly.1, daily: daily.1,
     })
 }
 
-async fn stat_buckets(
-    db: &PgPool,
-    buckets: Vec<u64>,
-    bucket_seconds: u64,
-    period: StatPeriod,
-) -> AppResult<Vec<StatsBucket>> {
-    let redirects = count_series(db, StatKind::Redirect, period, &buckets).await?;
-    let inboxes = count_series(db, StatKind::Inbox, period, &buckets).await?;
-    let messages = count_series(db, StatKind::Message, period, &buckets).await?;
-    let aliases = count_series(db, StatKind::Alias, period, &buckets).await?;
-    let forwarded = count_series(db, StatKind::Forward, period, &buckets).await?;
-    let secrets = count_series(db, StatKind::Secret, period, &buckets).await?;
-    let favicons = count_series(db, StatKind::Favicon, period, &buckets).await?;
-    let fonts = count_series(db, StatKind::Font, period, &buckets).await?;
-    let shots = count_series(db, StatKind::Shot, period, &buckets).await?;
-
-    Ok(buckets
-        .into_iter()
-        .map(|bucket| StatsBucket {
+async fn stat_buckets(db: &Store, buckets: Vec<u64>, bucket_seconds: u64, period: StatPeriod) -> AppResult<(StatCounts, Vec<StatsBucket>)> {
+    let keys = buckets.iter().map(|bucket| storage::stats_key(period.code(), *bucket)).collect::<Vec<_>>();
+    let mut total = storage::StatBucket::default();
+    let mut series = Vec::with_capacity(buckets.len());
+    for (bucket, record) in buckets.into_iter().zip(db.read(&keys).await?) {
+        let value: storage::StatBucket = decode(record.as_ref())?.unwrap_or_default();
+        for (kind, count) in &value.counts {
+            *total.counts.entry(kind.clone()).or_default() += count;
+        }
+        merge_unique_bits(&mut total.inbox_bits, &value.inbox_bits);
+        let counts = stat_counts(&value);
+        series.push(StatsBucket {
             start_unix: bucket * bucket_seconds,
-            redirects: *redirects.get(&bucket).unwrap_or(&0),
-            inboxes: *inboxes.get(&bucket).unwrap_or(&0),
-            inboxed_messages: *messages.get(&bucket).unwrap_or(&0),
-            aliases: *aliases.get(&bucket).unwrap_or(&0),
-            forwarded: *forwarded.get(&bucket).unwrap_or(&0),
-            secrets: *secrets.get(&bucket).unwrap_or(&0),
-            favicons: *favicons.get(&bucket).unwrap_or(&0),
-            fonts: *fonts.get(&bucket).unwrap_or(&0),
-            shots: *shots.get(&bucket).unwrap_or(&0),
-        })
-        .collect())
-}
-
-async fn count_total(
-    db: &PgPool,
-    kind: StatKind,
-    period: StatPeriod,
-    buckets: &[u64],
-) -> AppResult<usize> {
-    let buckets = buckets
-        .iter()
-        .map(|bucket| *bucket as i64)
-        .collect::<Vec<_>>();
-    let count = if kind == StatKind::Inbox {
-        Some(unique_total(db, period, kind, &buckets).await? as i64)
-    } else {
-        sqlx::query_scalar::<_, Option<i64>>(
-            "SELECT sum(count)::bigint FROM stat_counts WHERE period = $1 AND kind = $2 AND bucket = ANY($3)",
-        )
-        .bind(period.code())
-        .bind(kind.code())
-        .bind(&buckets)
-        .fetch_one(db)
-        .await
-        .map_err(db_error)?
-    };
-
-    Ok(count.unwrap_or(0) as usize)
-}
-
-async fn count_series(
-    db: &PgPool,
-    kind: StatKind,
-    period: StatPeriod,
-    buckets: &[u64],
-) -> AppResult<HashMap<u64, usize>> {
-    let bucket_args = buckets
-        .iter()
-        .map(|bucket| *bucket as i64)
-        .collect::<Vec<_>>();
-    let rows = if kind == StatKind::Inbox {
-        sqlx::query(
-            r#"
-            SELECT bucket, bits
-            FROM stat_uniques
-            WHERE period = $1 AND kind = $2 AND bucket = ANY($3)
-            "#,
-        )
-        .bind(period.code())
-        .bind(kind.code())
-        .bind(&bucket_args)
-        .fetch_all(db)
-        .await
-        .map_err(db_error)?
-    } else {
-        sqlx::query(
-            r#"
-            SELECT bucket, sum(count)::bigint AS count
-            FROM stat_counts
-            WHERE period = $1 AND kind = $2 AND bucket = ANY($3)
-            GROUP BY bucket
-            "#,
-        )
-        .bind(period.code())
-        .bind(kind.code())
-        .bind(&bucket_args)
-        .fetch_all(db)
-        .await
-        .map_err(db_error)?
-    };
-
-    if kind == StatKind::Inbox {
-        Ok(rows
-            .into_iter()
-            .map(|row| {
-                (
-                    row.get::<i64, _>("bucket") as u64,
-                    estimate_unique_bits(&row.get::<Vec<u8>, _>("bits")),
-                )
-            })
-            .collect())
-    } else {
-        Ok(rows
-            .into_iter()
-            .map(|row| {
-                (
-                    row.get::<i64, _>("bucket") as u64,
-                    row.get::<i64, _>("count") as usize,
-                )
-            })
-            .collect())
+            redirects: counts.redirects, inboxes: counts.inboxes, inboxed_messages: counts.inboxed_messages,
+            aliases: counts.aliases, forwarded: counts.forwarded, secrets: counts.secrets,
+            favicons: counts.favicons, fonts: counts.fonts, shots: counts.shots,
+        });
     }
+    Ok((stat_counts(&total), series))
 }
 
-async fn unique_total(
-    db: &PgPool,
-    period: StatPeriod,
-    kind: StatKind,
-    buckets: &[i64],
-) -> AppResult<usize> {
-    let rows = sqlx::query(
-        r#"
-        SELECT bits
-        FROM stat_uniques
-        WHERE period = $1 AND kind = $2 AND bucket = ANY($3)
-        "#,
-    )
-    .bind(period.code())
-    .bind(kind.code())
-    .bind(buckets)
-    .fetch_all(db)
-    .await
-    .map_err(db_error)?;
-
-    let mut merged = vec![0u8; STATS_BYTES];
-    for row in rows {
-        merge_unique_bits(&mut merged, &row.get::<Vec<u8>, _>("bits"));
+fn stat_counts(value: &storage::StatBucket) -> StatCounts {
+    let count = |kind: StatKind| value.counts.get(kind.code()).copied().unwrap_or(0);
+    StatCounts {
+        redirects: count(StatKind::Redirect), inboxes: estimate_unique_bits(&value.inbox_bits),
+        inboxed_messages: count(StatKind::Message), aliases: count(StatKind::Alias),
+        forwarded: count(StatKind::Forward), secrets: count(StatKind::Secret),
+        favicons: count(StatKind::Favicon), fonts: count(StatKind::Font), shots: count(StatKind::Shot),
     }
-    Ok(estimate_unique_bits(&merged))
 }
 
 fn record_stat_soon(state: &AppState, kind: StatKind, member: Option<String>) {
     let _ = state.stats_tx.try_send(StatEvent { kind, member });
 }
 
-async fn inbox_notification_worker(database_url: String, inbox_tx: broadcast::Sender<String>) {
-    loop {
-        match PgListener::connect(&database_url).await {
-            Ok(mut listener) => {
-                if let Err(err) = listener.listen(INBOX_NOTIFY_CHANNEL).await {
-                    error!(%err, "failed to listen for inbox notifications");
-                } else {
-                    while let Ok(notification) = listener.recv().await {
-                        let _ = inbox_tx.send(notification.payload().to_owned());
-                    }
-                }
-            }
-            Err(err) => {
-                error!(%err, "failed to connect inbox notification listener");
-            }
-        }
-
-        tokio::time::sleep(Duration::from_secs(1)).await;
-    }
-}
-
-async fn secret_cleanup_worker(db: PgPool, interval_seconds: u64) {
-    let mut interval = tokio::time::interval(Duration::from_secs(interval_seconds));
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    loop {
-        interval.tick().await;
-        match sqlx::query("DELETE FROM secrets WHERE expires_at <= now()")
-            .execute(&db)
-            .await
-        {
-            Ok(result) => {
-                let rows = result.rows_affected();
-                if rows > 0 {
-                    info!(rows, "expired secrets cleaned up");
-                }
-            }
-            Err(err) => error!(%err, "secret cleanup failed"),
-        }
-    }
-}
-
-async fn stats_worker(db: PgPool, mut rx: mpsc::Receiver<StatEvent>) {
+async fn stats_worker(db: Store, mut rx: mpsc::Receiver<StatEvent>) {
     let mut batch = Vec::with_capacity(STATS_BATCH_MAX);
     while let Some(event) = rx.recv().await {
         batch.clear();
@@ -3553,100 +2436,21 @@ async fn stats_worker(db: PgPool, mut rx: mpsc::Receiver<StatEvent>) {
                 Err(_) => break,
             }
         }
-
-        if let Err(err) = record_stat_batch(&db, &batch).await {
-            error!(status = %err.status, message = %err.message, "stats record failed");
-        }
-    }
-}
-
-async fn record_stat_batch(db: &PgPool, batch: &[StatEvent]) -> AppResult<()> {
-    let now = current_unix_seconds()?;
-    let periods = [
-        (StatPeriod::Hour, hour_bucket(now)),
-        (StatPeriod::Day, day_bucket(now)),
-    ];
-    let mut tx = db.begin().await.map_err(db_error)?;
-
-    for (period, bucket) in periods {
-        for kind in [
-            StatKind::Redirect,
-            StatKind::Message,
-            StatKind::Alias,
-            StatKind::Forward,
-            StatKind::Secret,
-            StatKind::Favicon,
-            StatKind::Font,
-            StatKind::Shot,
-        ] {
-            let count = batch.iter().filter(|event| event.kind == kind).count();
-            if count > 0 {
-                insert_stat_count(&mut tx, period, kind, bucket, count).await?;
+        let mut increment = storage::StatBucket::default();
+        for event in &batch {
+            if event.kind == StatKind::Inbox {
+                if let Some(member) = event.member.as_deref() {
+                    let bit = unique_bit(member) as usize;
+                    increment.inbox_bits[bit / 8] |= 1 << (bit % 8);
+                }
+            } else {
+                *increment.counts.entry(event.kind.code().to_owned()).or_default() += 1;
             }
         }
-
-        for event in batch.iter().filter(|event| event.kind == StatKind::Inbox) {
-            if let Some(member) = event.member.as_deref() {
-                insert_stat_unique(&mut tx, period, StatKind::Inbox, bucket, member).await?;
-            }
+        if let Err(err) = db.add_stats(&increment).await {
+            error!(%err, "stats record failed");
         }
     }
-
-    tx.commit().await.map_err(db_error)?;
-    Ok(())
-}
-
-async fn insert_stat_count(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    period: StatPeriod,
-    kind: StatKind,
-    bucket: u64,
-    count: usize,
-) -> AppResult<()> {
-    sqlx::query(
-        r#"
-        INSERT INTO stat_counts (period, kind, bucket, count)
-        VALUES ($1, $2, $3, $4)
-        ON CONFLICT (period, kind, bucket)
-        DO UPDATE SET count = stat_counts.count + EXCLUDED.count
-        "#,
-    )
-    .bind(period.code())
-    .bind(kind.code())
-    .bind(bucket as i64)
-    .bind(count as i64)
-    .execute(&mut **tx)
-    .await
-    .map_err(db_error)?;
-    Ok(())
-}
-
-async fn insert_stat_unique(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    period: StatPeriod,
-    kind: StatKind,
-    bucket: u64,
-    member: &str,
-) -> AppResult<()> {
-    let empty = vec![0u8; STATS_BYTES];
-    let bit = unique_bit(member);
-    sqlx::query(
-        r#"
-        INSERT INTO stat_uniques (period, kind, bucket, bits)
-        VALUES ($1, $2, $3, set_bit($4::bytea, $5, 1))
-        ON CONFLICT (period, kind, bucket)
-        DO UPDATE SET bits = set_bit(stat_uniques.bits, $5, 1)
-        "#,
-    )
-    .bind(period.code())
-    .bind(kind.code())
-    .bind(bucket as i64)
-    .bind(empty)
-    .bind(bit)
-    .execute(&mut **tx)
-    .await
-    .map_err(db_error)?;
-    Ok(())
 }
 
 fn capture_request(
@@ -4166,97 +2970,50 @@ fn parse_callback_target(target: &str) -> AppResult<Url> {
 }
 
 async fn email_for_key(state: &AppState, key: &str) -> AppResult<String> {
-    let token_hash = email_key_hash(key)?;
-    let Some(row) = sqlx::query(
-        r#"
-        UPDATE email_login_keys
-        SET last_used_at = now()
-        WHERE token_hash = $1
-          AND revoked_at IS NULL
-          AND expires_at > now()
-        RETURNING email
-        "#,
-    )
-    .bind(token_hash)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(db_error)?
-    else {
-        return Err(AppError::new(
-            StatusCode::UNAUTHORIZED,
-            "email key is invalid",
-        ));
-    };
-
-    Ok(row.get::<String, _>("email"))
+    let hash = URL_SAFE_NO_PAD.encode(email_key_hash(key)?);
+    state.db.authenticate_email(&hash).await?
+        .ok_or_else(|| AppError::new(StatusCode::UNAUTHORIZED, "email key is invalid"))
 }
 
-async fn load_email_magic_links(
-    state: &AppState,
-    email: &str,
-    current_key: &str,
-) -> AppResult<Vec<EmailMagicLinkResponse>> {
-    let current_hash = email_key_hash(current_key)?;
-    let rows = sqlx::query(
-        r#"
-        SELECT id,
-               extract(epoch from created_at)::bigint AS created_at_unix,
-               extract(epoch from last_used_at)::bigint AS last_used_at_unix,
-               extract(epoch from expires_at)::bigint AS expires_at_unix,
-               token_hash = $2 AS current
-        FROM email_login_keys
-        WHERE email = $1
-          AND revoked_at IS NULL
-        ORDER BY created_at DESC
-        "#,
-    )
-    .bind(email)
-    .bind(current_hash)
-    .fetch_all(&state.db)
-    .await
-    .map_err(db_error)?;
-
-    Ok(rows.into_iter().map(email_magic_link_from_row).collect())
-}
-
-fn email_magic_link_from_row(row: sqlx::postgres::PgRow) -> EmailMagicLinkResponse {
-    EmailMagicLinkResponse {
-        id: row.get::<String, _>("id"),
-        created_at_unix: row.get::<i64, _>("created_at_unix"),
-        last_used_at_unix: row.get::<Option<i64>, _>("last_used_at_unix"),
-        expires_at_unix: row.get::<i64, _>("expires_at_unix"),
-        current: row.get::<bool, _>("current"),
+async fn load_email_magic_links(state: &AppState, email: &str, current_key: &str) -> AppResult<Vec<EmailMagicLinkResponse>> {
+    let current = URL_SAFE_NO_PAD.encode(email_key_hash(current_key)?);
+    let account = state.db.email_account(email).await?;
+    let keys = account.links.iter().map(|hash| key("email-link", hash)).collect::<Vec<_>>();
+    let mut links = Vec::new();
+    for (hash, record) in account.links.iter().zip(state.db.read(&keys).await?) {
+        if let Some(link) = decode::<MagicLink>(record.as_ref())? {
+            if link.revoked_at_unix.is_none() {
+                links.push(email_magic_link_response(link, *hash == current));
+            }
+        }
     }
+    links.sort_unstable_by_key(|link| std::cmp::Reverse(link.created_at_unix));
+    Ok(links)
+}
+
+fn email_magic_link_response(link: MagicLink, current: bool) -> EmailMagicLinkResponse {
+    EmailMagicLinkResponse { id: link.id, created_at_unix: link.created_at_unix,
+        last_used_at_unix: link.last_used_at_unix, expires_at_unix: link.expires_at_unix, current }
 }
 
 async fn load_email_aliases(state: &AppState, email: &str) -> AppResult<Vec<EmailAliasResponse>> {
-    let rows = sqlx::query(
-        r#"
-        SELECT alias,
-               extract(epoch from last_received_at)::bigint AS last_received_at_unix,
-               extract(epoch from expires_at)::bigint AS expires_at_unix
-        FROM email_aliases
-        WHERE email = $1
-        ORDER BY alias
-        "#,
-    )
-    .bind(email)
-    .fetch_all(&state.db)
-    .await
-    .map_err(db_error)?;
-
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            let alias = row.get::<String, _>("alias");
-            EmailAliasResponse {
-                address: email_alias_address(&alias),
-                alias,
-                last_received_at_unix: row.get::<Option<i64>, _>("last_received_at_unix"),
-                expires_at_unix: row.get::<Option<i64>, _>("expires_at_unix"),
+    let mut account = state.db.email_account(email).await?;
+    account.aliases.sort();
+    let keys = account.aliases.iter().map(|alias| key("email-alias", alias)).collect::<Vec<_>>();
+    let mut aliases = Vec::new();
+    for (alias, record) in account.aliases.into_iter().zip(state.db.read(&keys).await?) {
+        if let Some(value) = decode::<EmailAlias>(record.as_ref())? {
+            if value.email == email {
+                aliases.push(email_alias_response(alias, value));
             }
-        })
-        .collect())
+        }
+    }
+    Ok(aliases)
+}
+
+fn email_alias_response(alias: String, value: EmailAlias) -> EmailAliasResponse {
+    EmailAliasResponse { address: email_alias_address(&alias), alias,
+        last_received_at_unix: value.last_received_at_unix, expires_at_unix: value.expires_at_unix }
 }
 
 fn email_key_hash(key: &str) -> AppResult<Vec<u8>> {
@@ -4643,9 +3400,15 @@ fn redirect(location: &str) -> AppResult<Response> {
     Ok((StatusCode::FOUND, [(header::LOCATION, location)]).into_response())
 }
 
-fn db_error(err: sqlx::Error) -> AppError {
-    error!(%err, "database command failed");
-    AppError::new(StatusCode::BAD_GATEWAY, "database command failed")
+fn db_error(err: FlowerError) -> AppError {
+    error!(%err, "Flower storage request failed");
+    AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "storage unavailable")
+}
+
+impl From<FlowerError> for AppError {
+    fn from(error: FlowerError) -> Self {
+        db_error(error)
+    }
 }
 
 fn internal(err: impl std::fmt::Display) -> AppError {
@@ -4667,8 +3430,6 @@ impl Config {
             bind_addr: env::var("BIND_ADDR")
                 .unwrap_or_else(|_| "0.0.0.0:3000".to_owned())
                 .parse()?,
-            database_url: env::var("DATABASE_URL")
-                .unwrap_or_else(|_| "postgres://127.0.0.1:5432/postgres".to_owned()),
             max_requests,
             default_get_limit,
             max_get_limit,
@@ -4679,7 +3440,6 @@ impl Config {
             secret_default_ttl_hours,
             secret_max_ttl_hours,
             secret_max_bytes: env_usize("SECRET_MAX_BYTES", SECRET_MAX_BYTES).max(1024),
-            secret_cleanup_interval_seconds: env_u64("SECRET_CLEANUP_INTERVAL_SECONDS", SECRET_CLEANUP_INTERVAL_SECONDS).max(1),
             fonts_dir: env::var_os("FONTS_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(FONTS_DEFAULT_DIR)),
@@ -4754,7 +3514,7 @@ fn env_f64(name: &str, default: f64) -> f64 {
 // `GET /shot?token=<pow token>` renders a page in a managed headless Chrome and
 // returns a PNG. The proof-of-work document (see /pow) is a JSON spec binding
 // the URL, viewport, downscale factor, and a fresh timestamp; results are
-// cached in Postgres. Every render happens in its own ephemeral browser
+// cached in Flower. Every render happens in its own ephemeral browser
 // context (incognito equivalent), disposed afterwards.
 
 async fn pow_js() -> impl IntoResponse {
@@ -5391,38 +4151,50 @@ async fn shot_render_in_context(
         .map_err(|_| shot_backend_error("undecodable screenshot data".to_owned()))
 }
 
-async fn shot_cache_lookup(state: &AppState, key: &str) -> AppResult<Option<Vec<u8>>> {
-    let row = sqlx::query(
-        "SELECT bytes FROM shot_cache WHERE key = $1 AND created_at > now() - make_interval(secs => $2)",
-    )
-    .bind(key)
-    .bind(state.config.shot_cache_seconds)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(internal)?;
-    Ok(row.map(|row| row.get("bytes")))
+#[derive(Serialize, Deserialize)]
+struct ShotCache {
+    created_at_ms: u64,
+    chunks: Vec<String>,
 }
 
-async fn shot_cache_store(state: &AppState, key: &str, bytes: &[u8]) -> AppResult<()> {
-    if bytes.len() > SHOT_CACHE_MAX_BYTES {
+async fn shot_cache_lookup(state: &AppState, id: &str) -> AppResult<Option<Vec<u8>>> {
+    let Some(record) = state.db.get(&key("shot", id)).await? else { return Ok(None) };
+    let value: ShotCache = record.decode()?;
+    if storage::unix_millis().saturating_sub(value.created_at_ms) as f64 >= state.config.shot_cache_seconds * 1000.0 {
+        return Ok(None);
+    }
+    let mut image = Vec::new();
+    for chunk_keys in value.chunks.chunks(4) {
+        for record in state.db.read(chunk_keys).await? {
+            let Some(record) = record else { return Ok(None) };
+            let encoded: String = record.decode()?;
+            image.extend(URL_SAFE_NO_PAD.decode(encoded).map_err(internal)?);
+        }
+    }
+    Ok(Some(image))
+}
+
+async fn shot_cache_store(state: &AppState, id: &str, bytes: &[u8]) -> AppResult<()> {
+    if bytes.len() > SHOT_CACHE_MAX_BYTES || state.config.shot_cache_seconds <= 0.0 {
         return Ok(());
     }
-    sqlx::query(
-        r#"
-        INSERT INTO shot_cache (key, bytes) VALUES ($1, $2)
-        ON CONFLICT (key) DO UPDATE SET bytes = EXCLUDED.bytes, created_at = now()
-        "#,
-    )
-    .bind(key)
-    .bind(bytes)
-    .execute(&state.db)
-    .await
-    .map_err(internal)?;
-    // Opportunistic cleanup; renders are PoW-limited so this stays cheap.
-    let _ = sqlx::query("DELETE FROM shot_cache WHERE created_at < now() - make_interval(secs => $1)")
-        .bind(state.config.shot_cache_seconds * 2.0)
-        .execute(&state.db)
-        .await;
+    let created_at_ms = storage::unix_millis();
+    let expires = (created_at_ms as f64) + state.config.shot_cache_seconds * 2000.0;
+    let prefix = Uuid::new_v4();
+    let mut chunks = Vec::new();
+    let mut writes = Vec::new();
+    for (index, chunk) in bytes.chunks(256 * 1024).enumerate() {
+        let chunk_key = key("shot-chunk", &format!("{prefix}:{index}"));
+        writes.push(Write::put(&chunk_key, None, &URL_SAFE_NO_PAD.encode(chunk), Some(expires))?);
+        chunks.push(chunk_key);
+        if writes.len() == 4 && !state.db.commit(std::mem::take(&mut writes)).await? {
+            return Err(storage::contention().into());
+        }
+    }
+    if !state.db.commit(writes).await? {
+        return Err(storage::contention().into());
+    }
+    state.db.replace(&key("shot", id), &ShotCache { created_at_ms, chunks }, Some(expires)).await?;
     Ok(())
 }
 
@@ -6103,7 +4875,6 @@ mod tests {
     fn test_secret_config() -> Config {
         Config {
             bind_addr: "127.0.0.1:3000".parse().unwrap(),
-            database_url: String::new(),
             max_requests: 100,
             default_get_limit: 1,
             max_get_limit: 1000,
@@ -6114,7 +4885,6 @@ mod tests {
             secret_default_ttl_hours: 24,
             secret_max_ttl_hours: 168,
             secret_max_bytes: 262144,
-            secret_cleanup_interval_seconds: 60,
             fonts_dir: PathBuf::from("/var/lib/fonts"),
             fonts_refresh_interval_seconds: 0,
             shot_chrome_bin: "chromium".to_owned(),
@@ -6131,25 +4901,15 @@ mod tests {
     // Library tests
     // ------------------------------------------------------------------
 
-    async fn library_test_app() -> Option<(Router, PgPool)> {
-        // Skip only when no DB is configured. If DATABASE_URL is set but the database
-        // is unreachable or migration fails, panic loudly — a silent skip here would
-        // report green while testing nothing.
-        let database_url = std::env::var("DATABASE_URL").ok()?;
-        let db = PgPoolOptions::new()
-            .max_connections(5)
-            .acquire_timeout(Duration::from_secs(5))
-            .connect(&database_url)
-            .await
-            .expect("connect to DATABASE_URL");
-        migrate(&db).await.expect("run migrations");
-
-        let (inbox_tx, _) = broadcast::channel(16);
-        let (library_tx, _) = broadcast::channel(16);
+    async fn library_test_app() -> Option<(Router, Store)> {
+        let endpoint = std::env::var("FLOWER_TEST_ENDPOINT").ok()?;
+        let database = std::env::var("FLOWER_TEST_DATABASE").unwrap_or_else(|_| "cc-me-test".to_owned());
+        let token = std::env::var("FLOWER_CC_ME_TOKEN").ok();
+        let db = Store::new(&endpoint, database, token).expect("configure test Flower client");
+        db.get("health").await.expect("connect to test Flower database");
         let (stats_tx, _) = mpsc::channel(16);
         let config = Config {
             bind_addr: "127.0.0.1:3000".parse().unwrap(),
-            database_url,
             max_requests: 100,
             default_get_limit: 1,
             max_get_limit: 1000,
@@ -6160,7 +4920,6 @@ mod tests {
             secret_default_ttl_hours: 24,
             secret_max_ttl_hours: 168,
             secret_max_bytes: 262144,
-            secret_cleanup_interval_seconds: 60,
             fonts_dir: PathBuf::from("/var/lib/fonts"),
             fonts_refresh_interval_seconds: 0,
             shot_chrome_bin: "chromium".to_owned(),
@@ -6181,8 +4940,6 @@ mod tests {
             .route("/l/{id}/return", post(return_lease))
             .with_state(AppState {
                 db: db.clone(),
-                inbox_tx,
-                library_tx,
                 stats_tx,
                 http: build_http_client(),
                 fonts: Arc::new(RwLock::new(Arc::new(FontIndex::empty()))),
@@ -6255,7 +5012,7 @@ mod tests {
         assert_eq!(body.available, 2);
 
         drop(router);
-        db.close().await;
+        drop(db);
     }
 
     #[tokio::test]
@@ -6313,7 +5070,7 @@ mod tests {
         assert_eq!(status, StatusCode::CONFLICT);
 
         drop(router);
-        db.close().await;
+        drop(db);
     }
 
     #[tokio::test]
@@ -6390,7 +5147,7 @@ mod tests {
         assert_eq!(borrow2.position, returned_position);
 
         drop(router);
-        db.close().await;
+        drop(db);
     }
 
     #[tokio::test]
@@ -6427,15 +5184,11 @@ mod tests {
         .await;
         assert_eq!(borrow.position, 0);
 
-        // Force the lease to look expired so we don't wait on wall-clock time.
-        let lease_id = Uuid::parse_str(&borrow.lease).unwrap();
-        sqlx::query(
-            "UPDATE library_leases SET expires_at = now() - interval '1 second' WHERE id = $1",
-        )
-        .bind(lease_id)
-        .execute(&db)
-        .await
-        .unwrap();
+        let key = key("library", &id.to_string());
+        let record = db.get(&key).await.unwrap().unwrap();
+        let mut resource: LibraryResource = record.decode().unwrap();
+        resource.leases.get_mut(&0).unwrap().expires_at_ms = storage::unix_millis() - 1000;
+        assert!(db.commit(vec![Write::put(&key, Some(&record), &resource, None).unwrap()]).await.unwrap());
 
         let (_status, borrow2): (StatusCode, BorrowResponse) = json_body(
             router
@@ -6452,7 +5205,7 @@ mod tests {
         assert_eq!(borrow2.position, 0);
 
         drop(router);
-        db.close().await;
+        drop(db);
     }
 
     #[tokio::test]
@@ -6524,7 +5277,7 @@ mod tests {
         assert_eq!(borrow2.position, 0);
 
         drop(router);
-        db.close().await;
+        drop(db);
     }
 
     #[tokio::test]
@@ -6622,7 +5375,7 @@ mod tests {
         assert_eq!(borrow2.position, 1);
 
         drop(router);
-        db.close().await;
+        drop(db);
     }
 
     #[tokio::test]
@@ -6678,7 +5431,7 @@ mod tests {
         assert_eq!(conflicts, 3);
 
         drop(router);
-        db.close().await;
+        drop(db);
     }
 
     #[tokio::test]
@@ -6751,7 +5504,7 @@ mod tests {
         assert!(!body.returned);
 
         drop(router);
-        db.close().await;
+        drop(db);
     }
 
     #[tokio::test]
@@ -6839,7 +5592,7 @@ mod tests {
         assert!(!body.returned);
 
         drop(router);
-        db.close().await;
+        drop(db);
     }
 
     #[tokio::test]
@@ -6880,7 +5633,7 @@ mod tests {
         assert_eq!(status, StatusCode::CONFLICT);
 
         drop(router);
-        db.close().await;
+        drop(db);
     }
 
     #[tokio::test]
@@ -6947,7 +5700,7 @@ mod tests {
         assert_eq!(borrow.position, 1);
 
         drop(router);
-        db.close().await;
+        drop(db);
     }
 
     #[tokio::test]
@@ -6995,7 +5748,7 @@ mod tests {
         assert_eq!(borrow.position, 0);
 
         drop(router);
-        db.close().await;
+        drop(db);
     }
 
     // ------------------------------------------------------------------
@@ -7284,15 +6037,10 @@ axes {
 
     fn fonts_test_router(fonts: FontIndex) -> Router {
         // A lazy pool never connects; the fonts handlers don't touch the DB.
-        let db = PgPoolOptions::new()
-            .connect_lazy("postgres://cc_me@127.0.0.1:55432/cc_me")
-            .unwrap();
-        let (inbox_tx, _) = broadcast::channel(16);
-        let (library_tx, _) = broadcast::channel(16);
+        let db = Store::new("http://127.0.0.1:18420", "cc-me-test".to_owned(), None).unwrap();
         let (stats_tx, _) = mpsc::channel(16);
         let config = Config {
             bind_addr: "127.0.0.1:3000".parse().unwrap(),
-            database_url: "postgres://cc_me@127.0.0.1:55432/cc_me".to_owned(),
             max_requests: 100,
             default_get_limit: 1,
             max_get_limit: 1000,
@@ -7303,7 +6051,6 @@ axes {
             secret_default_ttl_hours: 24,
             secret_max_ttl_hours: 168,
             secret_max_bytes: 262144,
-            secret_cleanup_interval_seconds: 60,
             fonts_dir: PathBuf::from("/var/lib/fonts"),
             fonts_refresh_interval_seconds: 0,
             shot_chrome_bin: "chromium".to_owned(),
@@ -7320,8 +6067,6 @@ axes {
             .route("/fonts/{slug}/{filename}", get(font_file))
             .with_state(AppState {
                 db,
-                inbox_tx,
-                library_tx,
                 stats_tx,
                 http: build_http_client(),
                 fonts: Arc::new(RwLock::new(Arc::new(fonts))),

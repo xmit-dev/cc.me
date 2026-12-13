@@ -1,0 +1,551 @@
+mod moderation;
+
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use axum::{
+    Router,
+    extract::{
+        Path, State, WebSocketUpgrade,
+        ws::{Message, WebSocket},
+    },
+    http::{HeaderMap, StatusCode, header},
+    response::{Html, IntoResponse, Response},
+    routing::get,
+};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
+use cc_me::storage::Store;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::{
+    sync::Semaphore,
+    time::{Instant, interval_at, timeout},
+};
+use tracing::warn;
+use url::Url;
+
+const FRAME_MAX: usize = 48 * 1024;
+const KEEPALIVE: Duration = Duration::from_secs(25);
+
+#[derive(Clone)]
+struct RoomService {
+    gate: moderation::Gate,
+    db: Store,
+    sockets: Arc<Semaphore>,
+    turn_key: Option<Arc<ring::hmac::Key>>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Reaction {
+    owner: String,
+    data: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct RoomMessage {
+    index: Option<u32>,
+    owner: Option<String>,
+    #[serde(default)]
+    revision: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reactions: Vec<Reaction>,
+    timestamp: f64,
+    data: String,
+}
+
+#[derive(Deserialize)]
+struct History {
+    messages: Vec<RoomMessage>,
+    before: Option<u32>,
+    cursor: u32,
+}
+
+#[derive(Deserialize)]
+struct Events {
+    events: Vec<RoomEvent>,
+    cursor: u32,
+    reset: bool,
+}
+
+#[derive(Deserialize)]
+struct RoomEvent {
+    changed: Option<u32>,
+    signal: Option<String>,
+    message: Option<RoomMessage>,
+    wiped: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Incoming {
+    Signal {
+        data: String,
+    },
+    Message {
+        data: String,
+        proof: Option<String>,
+    },
+    Revise {
+        request: String,
+        id: u32,
+        revision: u32,
+        proof: String,
+        data: Option<String>,
+    },
+    React {
+        request: String,
+        id: u32,
+        proof: String,
+        data: Option<String>,
+    },
+    History {
+        before: u32,
+    },
+    Wipe,
+}
+
+pub(super) fn routes<S: Clone + Send + Sync + 'static>(db: Store) -> Router<S> {
+    Router::new()
+        .route("/rooms", get(page))
+        .route(
+            "/rooms/room.css",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+                    include_str!("../docs/room.css"),
+                )
+            }),
+        )
+        .route(
+            "/rooms/app.js",
+            get(|| async { script(include_str!("../docs/room.js")) }),
+        )
+        .route(
+            "/rooms/rtc.js",
+            get(|| async { script(include_str!("../docs/room-rtc.js")) }),
+        )
+        .route(
+            "/rooms/chat.js",
+            get(|| async { script(include_str!("../docs/room-chat.js")) }),
+        )
+        .route(
+            "/rooms/reactions.js",
+            get(|| async { script(include_str!("../docs/room-reactions.js")) }),
+        )
+        .route(
+            "/rooms/vendor.js",
+            get(|| async { script(include_str!("../docs/room-vendor.js")) }),
+        )
+        .route(
+            "/rooms/media.js",
+            get(|| async { script(include_str!("../docs/room-media.js")) }),
+        )
+        .route(
+            "/rooms/transfers.js",
+            get(|| async { script(include_str!("../docs/room-transfers.js")) }),
+        )
+        .route(
+            "/rooms/partials.js",
+            get(|| async { script(include_str!("../docs/room-partials.js")) }),
+        )
+        .route(
+            "/rooms/disk.js",
+            get(|| async { script(include_str!("../docs/room-disk.js")) }),
+        )
+        .route(
+            "/rooms/folders.js",
+            get(|| async { script(include_str!("../docs/room-folders.js")) }),
+        )
+        .route("/rooms/ws/{room}", get(connect))
+        .merge(moderation::routes())
+        .route(
+            "/rooms/access.js",
+            get(|| async { script(include_str!("../docs/room-access.js")) }),
+        )
+        .with_state(RoomService {
+            gate: moderation::Gate::new(),
+            db,
+            sockets: Arc::new(Semaphore::new(512)),
+            turn_key: std::env::var("TURN_SECRET")
+                .ok()
+                .filter(|key| !key.trim().is_empty())
+                .map(|key| {
+                    Arc::new(ring::hmac::Key::new(
+                        ring::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY,
+                        key.trim().as_bytes(),
+                    ))
+                }),
+        })
+}
+
+async fn page() -> impl IntoResponse {
+    (
+        [
+            (header::REFERRER_POLICY, "no-referrer"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; script-src 'self'; style-src 'self'; worker-src 'self'; img-src 'self' data:; connect-src 'self' wss://cc.me; media-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors https://pcarrier.com",
+            ),
+        ],
+        Html(include_str!("../docs/room.html")),
+    )
+}
+
+fn script(body: &'static str) -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        body,
+    )
+}
+
+async fn connect(
+    State(service): State<RoomService>,
+    Path(room): Path<String>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    if room.len() != 43
+        || !URL_SAFE_NO_PAD
+            .decode(&room)
+            .is_ok_and(|decoded| decoded.len() == 32)
+    {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if !same_origin(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    upgrade(service, room, ws, None)
+}
+
+fn upgrade(
+    service: RoomService,
+    room: String,
+    ws: WebSocketUpgrade,
+    grant: Option<moderation::Grant>,
+) -> Response {
+    let Ok(permit) = service.sockets.try_acquire_owned() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    ws.read_buffer_size(4096)
+        .max_message_size(FRAME_MAX)
+        .max_frame_size(FRAME_MAX)
+        .on_upgrade(move |socket| async move {
+            let _permit = permit;
+            if let Err(error) = room_socket(socket, service.db, room, service.turn_key, grant).await
+            {
+                warn!(%error, "room connection closed");
+            }
+        })
+}
+
+fn same_origin(headers: &HeaderMap) -> bool {
+    let origin = headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| Url::parse(value).ok());
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok());
+    let (Some(origin), Some(host)) = (origin, host) else {
+        return false;
+    };
+    matches!(origin.scheme(), "http" | "https")
+        && Url::parse(&format!("{}://{host}", origin.scheme()))
+            .is_ok_and(|expected| expected.origin() == origin.origin())
+}
+
+async fn send(socket: &mut WebSocket, message: Message) -> bool {
+    matches!(
+        timeout(Duration::from_secs(5), socket.send(message)).await,
+        Ok(Ok(()))
+    )
+}
+
+async fn send_json(socket: &mut WebSocket, value: Value) -> bool {
+    send(socket, Message::Text(value.to_string().into())).await
+}
+
+fn message_owner(value: &str) -> Option<String> {
+    if value.len() != 43 {
+        return None;
+    }
+    let token: [u8; 32] = URL_SAFE_NO_PAD.decode(value).ok()?.try_into().ok()?;
+    Some(URL_SAFE_NO_PAD.encode(ring::digest::digest(&ring::digest::SHA256, &token)))
+}
+
+fn encoded(data: &str, max: usize) -> bool {
+    data.len() >= 38
+        && data.len() <= max
+        && data
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn ice_servers(key: Option<&ring::hmac::Key>) -> Vec<Value> {
+    let mut servers = vec![json!({ "urls": "stun:turn.xmit.dev:3478" })];
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let ticket = if let Some(key) = key {
+        let user = format!("{}:cc-me-{}", now + 86_400, uuid::Uuid::new_v4());
+        let password = STANDARD.encode(ring::hmac::sign(key, user.as_bytes()).as_ref());
+        Some((user, password))
+    } else {
+        // Isolated previews can use a single pre-issued ticket.
+        std::env::var("TURN_USERNAME")
+            .ok()
+            .zip(std::env::var("TURN_CREDENTIAL").ok())
+            .filter(|(user, _)| {
+                user.split(':')
+                    .next()
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .is_some_and(|expiry| expiry > now)
+            })
+    };
+    if let Some((username, credential)) = ticket {
+        servers.push(json!({
+            "urls": ["turn:turn.xmit.dev:3478?transport=udp", "turn:turn.xmit.dev:3478?transport=tcp"],
+            "username": username, "credential": credential,
+        }));
+    }
+    servers
+}
+
+async fn room_socket(
+    mut socket: WebSocket,
+    db: Store,
+    room: String,
+    turn_key: Option<Arc<ring::hmac::Key>>,
+    grant: Option<moderation::Grant>,
+) -> Result<(), flower_client::FlowerError> {
+    let mut privileges = if let Some(grant) = &grant {
+        let watch = db.watch_version(&grant.watch_key()).await?;
+        if !grant.valid(&db).await? {
+            return Ok(());
+        }
+        Some(watch)
+    } else {
+        None
+    };
+    let history: History = db
+        .query("room_history", &json!({ "room": room, "before": null }))
+        .await?;
+    let mut cursor = history.cursor;
+    if !send_json(
+        &mut socket,
+        json!({ "history": history.messages, "before": history.before, "iceServers": ice_servers(turn_key.as_deref()) }),
+    )
+    .await
+    {
+        return Ok(());
+    }
+    let mut watch = db
+        .watch::<u32>("room_cursor", &json!({ "room": room }))
+        .await?;
+    let mut seen = Instant::now();
+    let mut heartbeat = interval_at(seen + KEEPALIVE, KEEPALIVE);
+    let mut ice_issued = seen;
+    let mut frame_window = seen;
+    let mut frames = 0;
+    loop {
+        tokio::select! {
+            biased;
+            revoked = async { privileges.as_mut().unwrap().next().await }, if privileges.is_some() => {
+                let Some(update) = revoked else { break };
+                update?;
+                if !grant.as_ref().unwrap().valid(&db).await? { break; }
+            }
+            inbound = socket.recv() => {
+                seen = Instant::now();
+                if seen.duration_since(frame_window) >= Duration::from_secs(1) {
+                    frame_window = seen;
+                    frames = 0;
+                }
+                match inbound {
+                    Some(Ok(Message::Text(text))) if frames < 128 => {
+                        frames += 1;
+                        if let Some(grant) = &grant && !grant.valid(&db).await? { break; }
+                        let Ok(message) = serde_json::from_str::<Incoming>(&text) else { break };
+                        let (kind, data) = match message {
+                            Incoming::Signal { data } if encoded(&data, 24_000) => ("signal", Some(data)),
+                            Incoming::Message { data, proof: Some(proof) } if encoded(&data, 40_000) => {
+                                let Some(owner) = message_owner(&proof) else { break };
+                                db.mutate::<()>("room_post", &json!({ "room": room, "data": data, "owner": owner })).await?;
+                                continue;
+                            }
+                            Incoming::Revise { request, id, revision, proof, data } if uuid::Uuid::parse_str(&request).is_ok() && data.as_ref().is_none_or(|s| encoded(s, 40_000)) => {
+                                let applied = if let Some(owner) = message_owner(&proof) {
+                                    db.mutate::<bool>("room_revise", &json!({ "room": room, "id": id, "revision": revision, "owner": owner, "data": data })).await?
+                                } else { false };
+                                if !send_json(&mut socket, json!({ "reply": request, "applied": applied })).await { break; }
+                                continue;
+                            }
+                            Incoming::Message { data, proof: None } if encoded(&data, 40_000) => ("message", Some(data)),
+                            Incoming::React { request, id, proof, data } if uuid::Uuid::parse_str(&request).is_ok() && data.as_ref().is_none_or(|s| encoded(s, 1024)) => {
+                                let applied = if let Some(owner) = message_owner(&proof) {
+                                    db.mutate::<bool>("room_react", &json!({ "room": room, "id": id, "owner": owner, "data": data })).await?
+                                } else { false };
+                                if !send_json(&mut socket, json!({ "reply": request, "applied": applied })).await { break; }
+                                continue;
+                            }
+                            Incoming::Wipe if grant.as_ref().is_none_or(|g| g.admin) => ("wipe", None),
+                            Incoming::History { before } => {
+                                let history: History = db.query("room_history", &json!({ "room": room, "before": before })).await?;
+                                if !send_json(&mut socket, json!({ "history": history.messages, "before": history.before, "older": true })).await { break; }
+                                continue;
+                            }
+                            _ => break,
+                        };
+                        db.mutate::<()>("room_write", &json!({ "room": room, "kind": kind, "data": data })).await?;
+                    }
+                    Some(Ok(Message::Pong(_) | Message::Ping(_))) => {}
+                    _ => break,
+                }
+            }
+            update = watch.next() => {
+                let Some(update) = update else { break };
+                if update?.value == cursor { continue; }
+                if let Some(grant) = &grant && !grant.valid(&db).await? { break; }
+                let events: Events = db.query("room_events", &json!({ "room": room, "after": cursor })).await?;
+                if events.reset { break; }
+                cursor = events.cursor;
+                for event in events.events {
+                    let message = if let Some(data) = event.signal { json!({ "sig": data }) }
+                        else if let Some(id) = event.changed { json!({ "change": id, "message": event.message }) }
+                        else if let Some(message) = event.message { json!({ "message": message }) }
+                        else { json!({ "cl": event.wiped }) };
+                    if !send_json(&mut socket, message).await { return Ok(()); }
+                }
+            }
+            _ = heartbeat.tick() => {
+                if let Some(grant) = &grant && !grant.valid(&db).await? { break; }
+                if turn_key.is_some() && ice_issued.elapsed() >= Duration::from_secs(3600) {
+                    if !send_json(&mut socket, json!({"iceServers": ice_servers(turn_key.as_deref())})).await { break; }
+                    ice_issued = Instant::now();
+                }
+                if seen.elapsed() >= KEEPALIVE * 3 || !send(&mut socket, Message::Ping(Default::default())).await {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn reactions_are_idempotent_and_independent_of_message_edits() {
+        let Ok(endpoint) = std::env::var("FLOWER_TEST_ENDPOINT") else {
+            return;
+        };
+        let database =
+            std::env::var("FLOWER_TEST_DATABASE").unwrap_or_else(|_| "cc-me-test".into());
+        let db = Store::new(
+            &endpoint,
+            database,
+            std::env::var("FLOWER_CC_ME_TOKEN").ok(),
+        )
+        .unwrap();
+        let room = uuid::Uuid::new_v4().to_string();
+        let author = URL_SAFE_NO_PAD.encode([1; 32]);
+        db.mutate::<()>(
+            "room_post",
+            &json!({"room":room,"owner":author,"data":"original"}),
+        )
+        .await
+        .unwrap();
+        let react = |actor: u8, data: Option<&str>| {
+            let args =
+                json!({"room":room,"id":0,"owner":URL_SAFE_NO_PAD.encode([actor;32]),"data":data});
+            let db = &db;
+            async move { db.mutate::<bool>("room_react", &args).await.unwrap() }
+        };
+        let (a, b) = tokio::join!(react(2, Some("reaction A")), react(3, Some("reaction B")));
+        assert!(a && b);
+        assert!(react(2, Some("retry")).await);
+        let edit = json!({"room":room,"owner":author,"id":0,"revision":0,"data":"edited"});
+        assert!(db.mutate::<bool>("room_revise", &edit).await.unwrap());
+        let args = json!({"room":room,"before":null});
+        let history: History = db.query("room_history", &args).await.unwrap();
+        assert_eq!(history.messages[0].reactions.len(), 2);
+        assert_eq!(history.messages[0].revision, 1);
+        assert!(react(3, None).await);
+        assert!(react(3, None).await);
+        let history: History = db.query("room_history", &args).await.unwrap();
+        assert_eq!(history.messages[0].reactions.len(), 1);
+        assert_eq!(history.messages[0].reactions[0].data, "reaction A");
+        assert!(
+            db.mutate::<bool>(
+                "room_revise",
+                &json!({"room":room,"owner":author,"id":0,"revision":1,"data":null})
+            )
+            .await
+            .unwrap()
+        );
+        assert!(!react(2, Some("late")).await);
+    }
+
+    #[tokio::test]
+    async fn room_revisions_require_the_author_and_current_revision() {
+        let Ok(endpoint) = std::env::var("FLOWER_TEST_ENDPOINT") else {
+            return;
+        };
+        let database =
+            std::env::var("FLOWER_TEST_DATABASE").unwrap_or_else(|_| "cc-me-test".into());
+        let db = Store::new(
+            &endpoint,
+            database,
+            std::env::var("FLOWER_CC_ME_TOKEN").ok(),
+        )
+        .unwrap();
+        let room = uuid::Uuid::new_v4().to_string();
+        let proof = URL_SAFE_NO_PAD.encode([42; 32]);
+        let owner = message_owner(&proof).unwrap();
+        db.mutate::<()>(
+            "room_post",
+            &json!({"room":room,"owner":owner,"data":"original"}),
+        )
+        .await
+        .unwrap();
+        let revise = |proof: &str, revision: u32, data: Option<&str>| {
+            let args = json!({"room":room,"id":0,"revision":revision,"owner":message_owner(proof),"data":data});
+            let db = &db;
+            async move { db.mutate::<bool>("room_revise", &args).await.unwrap() }
+        };
+        // Knowing the public verifier gives a reader no authority to edit or delete.
+        assert!(!revise(&owner, 0, None).await);
+        assert!(revise(&proof, 0, Some("revised")).await);
+        assert!(!revise(&proof, 0, Some("stale")).await);
+        let args = json!({"room":room,"after":0});
+        let events: Events = db.query("room_events", &args).await.unwrap();
+        assert_eq!(events.events.len(), 2);
+        assert!(events.events.iter().all(|e| {
+            e.message
+                .as_ref()
+                .is_some_and(|m| m.data == "revised" && m.revision == 1)
+        }));
+        assert!(revise(&proof, 1, None).await);
+        assert!(!revise(&proof, 1, Some("resurrected")).await);
+        let history: History = db
+            .query("room_history", &json!({"room":room,"before":null}))
+            .await
+            .unwrap();
+        assert!(history.messages.is_empty());
+        let events: Events = db.query("room_events", &args).await.unwrap();
+        assert!(
+            events
+                .events
+                .iter()
+                .all(|e| e.changed == Some(0) && e.message.is_none())
+        );
+    }
+}

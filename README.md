@@ -26,14 +26,86 @@ fit within 64 KiB. GET and claim responses return only as many items as fit
 within 1 MiB. If an inbox is full, new captures are rejected and existing
 deliveries are not removed.
 
+## Rooms
+
+Open `/rooms` to create a room. Share its invite with the browser share sheet,
+copy the link, or have someone scan the QR code. Drop files or an entire folder
+into Files, or open **+ Share** and choose **Files…** or **Folder…**. The room lists
+each file with its relative path, including files in nested folders. Keep the
+sharing tab open while others download. Type in the Files panel to search
+the full list by filename or path. Press `/` to focus search and Escape to clear it.
+
+**Shared files** lists each offer once. **Downloads** shows files you requested.
+**Uploads** shows transfers to other people and who received each file.
+The transfer manager queues downloads
+and streams them to disk. Browsers with a save picker write directly to the
+chosen file. Other supported browsers use temporary browser storage and offer a
+Save link when the transfer finishes. Available disk space and browser storage
+quota determine the size that fits. The sender sees bytes acknowledged by the
+recipient, transfer speed, pauses, and delivery. Downloads resume after a
+disconnect when the file is offered again. The browser saves checkpoints
+locally for reloads and verifies the saved prefix before appending. Clear a
+completed browser-storage download after saving it to reclaim its disk space.
+
+Chat shows timestamps, nicknames, and a live participant list. Hover or focus
+your message to edit or delete it. On touchscreens the controls are visible.
+Press ↑ in an empty composer to edit your most recent message. Enter saves,
+Shift+Enter inserts a line break, and Escape cancels. Changes sync to everyone
+in the room. Each browser profile keeps its own room-specific author key.
+Clearing site data loses edit access. Messages sent before author keys were
+introduced remain readable.
+
+Use the smile button on a message to react. Choose a quick reaction or enter
+an emoji from your keyboard. Click a reaction count to add or remove yours.
+Emoji and nicknames are encrypted with the room key and saved with the message.
+Chat follows new messages at the bottom. Scroll up to read earlier posts,
+then use **Latest messages** to return.
+
+**Join call**
+enables the voice controls. Mute switches off your microphone and deafen silences
+incoming audio. **Hide video** pauses incoming cameras for you. **Show video**
+resumes them. Your camera has a separate switch and supports 360p, 720p, or
+1080p targets. Each video tile and its enlarged view have a smile button.
+Reactions appear briefly on that feed for people watching the call and travel
+over WebRTC.
+
+In an open room, the name or generated invite fragment is the only access secret. Anyone
+who knows or guesses it can join and read saved chat. The browser derives a
+room identifier and separate encryption keys from this secret. Flower stores encrypted text history and relays short-lived
+encrypted WebRTC signaling. Browsers exchange file lists, file contents, live nicknames,
+voice activity, audio, and video over WebRTC. Each browser connects to up to
+seven others. ICE uses cluster STUN and falls back to authenticated TURN over
+UDP or TCP at `turn.xmit.dev:3478`. Set `TURN_SECRET` to the cluster coturn
+signing secret to issue short-lived credentials. A local preview can use an
+expiring `TURN_USERNAME` and `TURN_CREDENTIAL` pair.
+
+### Moderated rooms
+
+Choose **Create a moderated room** to register the first admin passkey. Share
+the invite after registration. Guests choose a nickname and request admission.
+Under **Manage**, an admin can admit or decline guests, kick members, invite
+members to become admins, demote admins, and set or clear a code of conduct.
+A promoted member accepts their invitation by registering a passkey. At least
+one enrolled admin must remain.
+
+Admin sign-in establishes a room-scoped, HttpOnly session for seven days.
+Ordinary members can enter with approval and a browser cookie. Lobby requests
+carry the version of the code the applicant accepted. Changes require waiting
+applicants to accept again. Flower stores the encrypted code and nicknames,
+passkey public credentials, roles, and acceptance versions under a derived
+room identifier. The gateway checks admission before sending history or
+signaling. Kicking a member renews peer connections throughout the room.
+
+The passkey origin defaults to `https://cc.me`. For local development use
+`ROOMS_PASSKEY_ORIGIN=http://localhost:3000` and open that same origin.
+
 ## Run
 
-```sh
-process-compose up
-```
-
-That starts Postgres and the app. The service listens on `0.0.0.0:3000` by
-default.
+Install the Flower CLI at revision `02eef992bc7d285e9a2655a7ab7c751e66418f80`
+and make the `wasm32-unknown-unknown` Rust target available. Run
+`process-compose up` to start a local Flower node, deploy the storage module,
+and serve cc.me at `http://127.0.0.1:3000`. Local Flower data and credentials
+live under `.flower/dev`.
 
 To run the packaged service binary directly:
 
@@ -46,7 +118,9 @@ nix run github:xmit-co/cc.me
 | Variable                  |                              Default | Meaning                                                 |
 | ------------------------- | -----------------------------------: | ------------------------------------------------------- |
 | `BIND_ADDR`               |                     `127.0.0.1:3000` | HTTP bind address                                       |
-| `DATABASE_URL`            | `postgres://127.0.0.1:5432/postgres` | Postgres connection URL                                 |
+| `FLOWER_ENDPOINT`         |             `http://127.0.0.1:18420` | Flower API endpoint                                     |
+| `FLOWER_DATABASE`         |                              `cc-me` | Flower database for cc.me                               |
+| `FLOWER_CC_ME_TOKEN`      |                              _empty_ | cc.me service credential for Flower                     |
 | `INBOX_MAX_REQUESTS`      |                                `100` | Stored encrypted requests per public key                |
 | `INBOX_DEFAULT_GET_LIMIT` |                                  `1` | Default GET/claim batch size when a limit is omitted    |
 | `INBOX_MAX_GET_LIMIT`     |                               `1000` | Cap for requested batch sizes                           |
@@ -58,6 +132,41 @@ nix run github:xmit-co/cc.me
 | `SHOT_NAV_TIMEOUT_SECONDS`|                                 `10` | Page-load timeout per screenshot                        |
 | `SHOT_CACHE_SECONDS`      |                               `3600` | Screenshot cache lifetime                               |
 | `SHOT_CHROME_MAX_RENDERS` |                                 `64` | Renders before the managed Chrome is recycled           |
+
+### Deploy Flower storage
+
+```sh
+cargo flower build --locked -p cc-me-storage
+cargo flower deploy --db "$FLOWER_DATABASE" --module storage \
+  --wasm .flower/cc-me-storage.wasm --manifest .flower/cc-me-storage.manifest.json
+```
+
+Generate the service credential with `openssl rand -hex 32` and set it as
+`FLOWER_CC_ME_TOKEN` for the HTTP service and mail handler. Call Flower's
+`POST /v1/mutate` with the operator bearer token to configure the storage
+module. Hash the service credential without a trailing newline.
+
+```json
+{
+  "db": "cc-me",
+  "module": "storage",
+  "name": "configure",
+  "principal": { "subject": "cc-me-admin" },
+  "args": { "token_hash": "<hex SHA-256 digest>" }
+}
+```
+
+### Import an existing cc.me database
+
+Deploy and configure an unused Flower database before taking the old HTTP and
+mail writers offline. Use the previously deployed PostgreSQL connection URL
+as `DATABASE_URL` and set the three Flower connection variables above. Run
+`bin/migrate-postgres` with Python and `psql` available. It reads a single
+PostgreSQL snapshot and imports callbacks, mail accounts, inboxes, active
+secrets and leases, and the published stats windows. The same snapshot can be
+retried against the same destination before starting the Flower-backed services.
+Favicon and screenshot caches refill from requests. OffRecord histories stay in
+their existing database.
 
 Chrome's memory is bounded in layers: renderers are limited to one per
 concurrent render with a capped V8 heap, the browser is respawned every
