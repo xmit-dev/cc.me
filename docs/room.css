@@ -275,7 +275,6 @@ dialog label, #join-room label { display: block; font-size: 13px; font-weight: 6
   .call-button { width: 36px; }
   main { padding-block: 20px 14px; }
   #invite-room { font-size: 12px; padding: 8px 10px; min-height: 36px; }
-  .room-meta { font-size: 11px; }
   .files-panel { border-left: 0; }
   .panel-heading { padding-inline: 6px; }
   .chat-stream { --line-inset: 6px; --line-gap: 4px; }
