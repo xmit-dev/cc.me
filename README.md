@@ -74,10 +74,11 @@ then use **Latest messages** to return.
 **Join call**
 enables the voice controls. Mute switches off your microphone and deafen silences
 incoming audio. **Hide video** pauses incoming cameras and shared screens. **Show video**
-resumes them. Your camera has a separate switch and supports 360p, 720p, or
-1080p targets. **Share screen** opens the browser’s display picker. The camera
-and display can run together. Sharing ends when you stop it in Rooms, stop
-capture in the browser, or leave the call. Screen sharing sends video only.
+resumes them. Click the camera icon to toggle your webcam. Its dropdown
+arrow selects a 360p, 720p, or 1080p target. **Share screen** opens the
+browser’s display picker. The camera and display can run together. Sharing
+ends when you stop it in Rooms, stop capture in the browser, or leave the
+call. Screen sharing sends video only.
 **Call view** offers a gallery and an active-speaker layout that holds the last
 speaker during silence. Click a feed to enlarge it. Click outside the enlarged
 view or press Escape to return. Each video tile and its enlarged view have a smile button.

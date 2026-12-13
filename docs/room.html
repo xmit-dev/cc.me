@@ -13,7 +13,6 @@
   <body>
     <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       <symbol id="i-rooms" viewBox="0 0 24 24"><rect x="3" y="7.5" width="13.5" height="13.5" rx="3"/><path d="M8 7.5v-2A2.5 2.5 0 0 1 10.5 3h8A2.5 2.5 0 0 1 21 5.5v8a2.5 2.5 0 0 1-2.5 2.5h-2"/></symbol>
-      <symbol id="i-leave" viewBox="0 0 24 24"><path d="M10 4H5v16h5m-1-8h12m-4-4 4 4-4 4"/></symbol>
       <symbol id="i-invite" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1a6.5 6.5 0 0 1 13 0v1m3.5-14v6m-3-3h6"/></symbol>
       <symbol id="i-lock" viewBox="0 0 24 24"><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3"/><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M12 14.5v2"/></symbol>
       <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm0 3h18"/></symbol>
@@ -48,18 +47,22 @@
             <h1 class="channel-title"><span id="channel-hash" class="channel-hash" aria-hidden="true">#</span><span id="room-title">Room</span></h1>
             <span id="voice-status"></span>
           </div>
-          <div class="room-actions">
-            <a id="leave-room" href="/rooms"><svg class="icon" aria-hidden="true"><use href="#i-leave"/></svg>Leave room</a>
-            <button type="button" class="button primary" id="invite-room"><svg class="icon" aria-hidden="true"><use href="#i-invite"/></svg>Invite people</button>
-          </div>
+          <button type="button" class="button primary" id="invite-room"><svg class="icon" aria-hidden="true"><use href="#i-invite"/></svg>Invite people</button>
           <div class="call" id="call" role="group" aria-label="Voice and video">
-            <button type="button" class="call-button" id="join-voice" title="Join call" aria-label="Join call"><svg class="icon" aria-hidden="true"><use href="#i-headphones"/></svg></button>
+            <button type="button" class="call-button" id="join-voice"><svg class="icon" aria-hidden="true"><use href="#i-headphones"/></svg>Join call</button>
             <div id="call-controls" hidden>
               <button type="button" class="call-button" id="mute-voice" aria-label="Mute microphone" aria-pressed="false" title="Mute microphone"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg></button>
               <button type="button" class="call-button" id="deafen-voice" aria-label="Deafen audio" aria-pressed="false" title="Deafen audio"><svg class="icon" aria-hidden="true"><use href="#i-headphones"/></svg></button>
               <button type="button" class="call-button" id="hide-video" aria-label="Pause incoming video" aria-pressed="false" title="Pause incoming video"><svg class="icon" aria-hidden="true"><use href="#i-display"/></svg></button>
-              <button type="button" class="call-button" id="toggle-camera" aria-label="Turn camera on" aria-pressed="false" title="Turn camera on"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg></button>
-              <label class="quality" title="Video quality"><span class="sr-only">Video quality</span><select id="video-quality" aria-label="Video quality"><option value="360">360p</option><option value="720" selected>720p</option><option value="1080">1080p</option></select></label>
+              <div class="camera-control" role="group" aria-label="Webcam">
+                <button type="button" class="call-button" id="toggle-camera" aria-label="Turn camera on" aria-pressed="false" title="Turn camera on"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg></button>
+                <label class="camera-quality">
+                  <span class="sr-only">Webcam quality</span>
+                  <select id="video-quality" title="Webcam quality">
+                    <option value="360">360p</option><option value="720" selected>720p</option><option value="1080">1080p</option>
+                  </select>
+                </label>
+              </div>
               <button type="button" class="call-button" id="share-screen" title="Share screen" aria-label="Share screen" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-share-display"/></svg></button>
               <button type="button" class="call-button" id="call-view" title="Call view" aria-label="Call view" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-gallery"/></svg></button>
               <button type="button" class="call-button hangup" id="leave-voice" aria-label="Leave call" title="Leave call"><svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg></button>

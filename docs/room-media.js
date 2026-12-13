@@ -313,6 +313,7 @@ export class RoomMedia {
     $("mute-voice").disabled = this.pending.has("stream");
     $("toggle-camera").disabled = this.pending.has("camera") || this.pending.has("quality");
     $("video-quality").disabled = this.pending.has("camera") || this.pending.has("quality");
+    $("video-quality").title = `Webcam quality (${this.quality}p)`;
 
     const roster = $("roster");
     const chips = people.map(person => {
