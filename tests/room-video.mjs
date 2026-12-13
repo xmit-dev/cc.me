@@ -174,6 +174,54 @@ test("room dividers can move one pixel, reopen one pixel from an edge, and resto
   }
 });
 
+test("widening a room keeps Invite visible and never adds header rows", {
+  skip: !process.env.ROOMS_VIDEO_TEST_URL,
+  timeout: 90_000,
+}, async () => {
+  const { url, browser } = await videoFixture();
+  try {
+    const page = await browser.newPage({ permissions: ["microphone"] });
+    await page.goto(url.href);
+    await page.locator("#edit-title").click();
+    await page.locator("#title-input").fill("IndieWebCamp San Diego 2026");
+    await page.locator("#save-title").click();
+    await page.locator("#title-dialog").waitFor({ state: "hidden" });
+    const invite = page.getByRole("button", { name: "Invite", exact: true });
+    await invite.waitFor();
+    for (const inCall of [false, true]) {
+      if (inCall) {
+        await page.locator("#join-voice").click();
+        await page.locator("#call-controls").waitFor();
+      }
+      let previous = Infinity;
+      for (let width = 280; width <= 1440; width += 5) {
+        await page.setViewportSize({ width, height: 640 });
+        const layout = await invite.evaluate(button => {
+          const rect = el => el.getBoundingClientRect();
+          const box = rect(button);
+          const icon = rect(button.querySelector("svg"));
+          const label = document.createRange();
+          label.selectNodeContents(button.lastChild);
+          const text = label.getBoundingClientRect();
+          const exposed = [box.left + 2, box.right - 2].every(x =>
+            button.contains(document.elementFromPoint(x, box.top + box.height / 2)));
+          return {
+            height: rect(button.closest("header")).height,
+            visible: exposed && button.innerText.trim() === "Invite" &&
+              icon.width > 0 && text.width > 0 && icon.left >= box.left &&
+              icon.right <= text.left && text.right <= box.right && box.right <= innerWidth,
+          };
+        });
+        assert.ok(layout.visible, `Invite obscured at ${width}px, inCall=${inCall}`);
+        assert.ok(layout.height <= previous, `Header grew at ${width}px, inCall=${inCall}`);
+        previous = layout.height;
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
 test("Call view fills the browser window and fullscreen can be toggled without leaving the call", {
   skip: !process.env.ROOMS_VIDEO_TEST_URL,
 }, async () => {

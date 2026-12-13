@@ -29,24 +29,29 @@ button:disabled { opacity: .52; cursor: default; }
 .icon { width: 1.18em; height: 1.18em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 .topbar { color: var(--ink); background: var(--surface); border-bottom: 1px solid var(--border); }
 .topbar-inner, .room-heading, .brand-path, .rooms-home, .call, #call-controls, .room-meta, .presence, .button, .icon-button, .panel-heading, .input-row, .invite-actions, .call-button { display: flex; align-items: center; }
-.topbar-inner { flex-wrap: wrap; gap: 3px 14px; min-height: 42px; padding-block: 4px; }
-.room-heading { gap: 10px; min-width: 0; max-width: 100%; }
+.topbar-inner { flex-wrap: wrap; gap: 3px 6px; min-height: 42px; padding-block: 4px; }
+.room-heading { gap: 6px; min-width: 0; max-width: 100%; }
 .topbar-inner:has(#room-toolbar[hidden]) .channel-title { display: none; }
-#room-toolbar { flex: 1 1 max-content; min-width: 0; max-width: 100%; display: grid; grid-template-columns: auto minmax(var(--speaker-space, 0px), 1fr) auto auto; grid-template-areas: "meta voice actions call"; align-items: center; gap: 4px 10px; }
-.brand-path { flex: none; gap: 8px; white-space: nowrap; }
+/* Keep the controls the same size as the viewport grows. Each group can then
+   join the preceding line as soon as the available space fits its contents. */
+#room-toolbar { flex: 1 1 max-content; min-width: 0; max-width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 3px 4px; }
+.brand-path { flex: none; gap: 5px; white-space: nowrap; }
 .brand-path a { text-decoration: none; }
 .brand { color: var(--ink); font: 700 16px system-ui, sans-serif; }
 
 .slash { color: var(--muted); font-size: 16px; }
-.rooms-home { color: var(--ink); gap: 6px; font: 650 16px system-ui, sans-serif; }
+.rooms-home { color: var(--ink); gap: 4px; font: 650 16px system-ui, sans-serif; }
 .rooms-home .icon { color: var(--muted); }
-.call { grid-area: call; justify-self: end; gap: 8px; min-width: 0; border-left: 1px solid var(--border); padding-left: 14px; }
-#room-toolbar:has(#voice-status:not(:empty)) { --speaker-space: 64px; }
-#voice-status { grid-area: voice; min-width: 0; contain: inline-size; color: var(--muted); font-size: 12px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.call { flex: none; max-width: 100%; }
+#voice-status { flex: 1; min-width: 7ch; contain: inline-size; color: var(--muted); font-size: 12px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#voice-status:empty { display: none; }
 #voice-status.talking { color: var(--green); }
 #call-controls { gap: 4px; }
+#call #call-controls { flex-wrap: wrap; justify-content: flex-end; gap: 2px; }
+#call-controls .call-button { flex: none; }
+#call #call-controls .call-button { width: 32px; }
 .call-button { position: relative; justify-content: center; width: 37px; min-height: 36px; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
-#join-voice { width: auto; gap: 7px; padding-inline: 12px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+#join-voice { width: auto; gap: 4px; padding-inline: 6px; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .call-button:hover, .call-button:focus-visible { background: var(--soft); border-color: var(--muted); }
 .call-button[aria-pressed=true] { color: var(--blue); background: var(--tint); border-color: var(--hint); }
 :is(#toggle-camera,#share-screen)[aria-pressed=true] { color: var(--green); background: var(--green-bg); border-color: var(--green); }
@@ -68,23 +73,22 @@ body:has(#room:not([hidden])) { height: 100dvh; display: flex; flex-direction: c
 main:has(> #room:not([hidden])) { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 0; }
 #room { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 h1 { font-size: clamp(30px, 3.2vw, 47px); letter-spacing: -.055em; font-weight: 670; line-height: 1.1; overflow-wrap: anywhere; }
-.channel-title { min-width: 0; display: flex; align-items: center; font-size: 20px; letter-spacing: -.035em; border-left: 1px solid var(--border); padding-left: 14px; }
+.channel-title { min-width: 0; display: flex; align-items: center; font-size: 18px; letter-spacing: -.035em; border-left: 1px solid var(--border); padding-left: 6px; }
 #edit-title { flex: none; align-self: center; width: 25px; height: 25px; margin-inline-start: 4px; border: 0; background: transparent; }
 #edit-title .icon { width: 14px; height: 14px; }
 #room-title { min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .channel-hash { color: var(--blue); font-weight: 460; margin-right: .12em; }
-.room-meta { grid-area: meta; min-width: 0; gap: 3px 8px; font-size: 12px; line-height: 1.45; color: var(--muted); flex-wrap: wrap; }
+.room-meta { margin-inline-end: auto; min-width: 0; min-height: 36px; gap: 3px 4px; font-size: 12px; line-height: 1.45; color: var(--muted); flex-wrap: wrap; }
 .presence { min-width: 0; gap: 6px; }
 #presence-dot { flex: none; width: 7px; height: 7px; background: var(--muted); border-radius: 50%; }
 #presence-dot.online { background: #339667; box-shadow: 0 0 0 3px var(--green-bg); }
-#invite-room { grid-area: actions; justify-self: end; }
 .text-action:hover { text-decoration: underline; }
 .button, .icon-button { justify-content: center; border: 1px solid var(--border); background: var(--surface); border-radius: 7px; gap: 7px; font-size: 13px; font-weight: 620; text-decoration: none; line-height: 1.2; }
 .button { padding: 9px 13px; min-height: 36px; }
 .button:hover:not(:disabled), .icon-button:hover:not(:disabled) { border-color: var(--muted); background: var(--soft); }
 .button.primary { background: #3656d6; color: #fff; border-color: #3450c2; }
 .button.primary:hover:not(:disabled) { background: #2945bb; }
-#invite-room { min-height: 36px; padding: 7px 12px; }
+#invite-room { flex: none; min-height: 36px; gap: 4px; padding: 7px 6px; white-space: nowrap; }
 .text-action { color: var(--blue); padding: 4px 0; font-size: 13px; }
 .icon-button { width: 32px; height: 32px; color: var(--muted); padding: 0; }
 .workspace { display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(0,var(--chat-track,3fr)) auto minmax(0,var(--files-track,2fr)); flex: 1; min-height: 0; gap: 0; align-items: stretch; }
@@ -255,23 +259,9 @@ dialog label, #join-room label { display: block; font-size: 13px; font-weight: 6
 .entry-mark { color: var(--blue); font-size: 30px; margin-bottom: 10px; }
 #join-room { margin-top: 20px; border-top: 1px solid var(--border); padding-top: 5px; }
 @media (max-width: 1020px) { .wrap { width: calc(100% - 40px); } }
-@media (max-width: 1100px) {
-  .topbar-inner { gap: 2px 8px; }
-  .room-heading { gap: 8px; }
-  .channel-title { font-size: 18px; padding-left: 8px; }
-  .rooms-home .icon { display: none; }
-  #room-toolbar { column-gap: 7px; }
-  #call-controls { gap: 2px; }
-  #call-controls .call-button { width: 32px; }
-  .call { padding: 0; border: 0; }
-  #room-toolbar:has(#call-controls:not([hidden])) #invite-room { padding-inline: 6px; }
-  #room-toolbar:has(#call-controls:not([hidden])) #invite-room .icon { display: none; }
-}
 @media (max-width: 760px) {
   .wrap { width: calc(100% - 28px); }
-  .call-button { width: 36px; }
   main { padding-block: 20px 14px; }
-  #invite-room { font-size: 12px; padding: 8px 10px; min-height: 36px; }
   .files-panel { border-left: 0; }
   .panel-heading { padding-inline: 6px; }
   .chat-stream { --line-inset: 6px; --line-gap: 4px; }
@@ -280,15 +270,6 @@ dialog label, #join-room label { display: block; font-size: 13px; font-weight: 6
   #chat-form { padding: 4px 5px; }
   .drop-desktop { display: none; } .drop-touch { display: inline; }
   .composer textarea, .identity input:focus, #room-name { font-size: 16px; }
-}
-@media (max-width: 520px) {
-  #room-toolbar:has(#call-controls:not([hidden])) { grid-template-columns: auto minmax(0,1fr) auto; grid-template-areas: "meta voice actions" "call call call"; }
-}
-@media (max-width: 420px) {
-  #room-toolbar, .room-meta { column-gap: 2px; }
-  #join-voice { padding-inline: 5px; gap: 4px; }
-  #invite-room { padding-inline: 4px; }
-  #invite-room .icon { display: none; }
 }
 @media (max-width: 405px) {
   .chat-stream { --time-width: 30px; }
