@@ -20,6 +20,8 @@ function icon(name) {
 export class RoomMedia {
   audio = new Map();
   video = new Map();
+  gallery = new Map();
+  layout = "speaker";
   deafened = false;
   pending = new Set();
   generation = 0;
@@ -32,6 +34,23 @@ export class RoomMedia {
       if (Object.hasOwn(qualityOptions, saved)) this.quality = saved;
     } catch {}
     $("video-quality").value = this.quality;
+    for (const id of ["video-dialog", "call-dialog"]) {
+      const dialog = $(id);
+      const outside = event => {
+        const rect = dialog.getBoundingClientRect();
+        return event.target === dialog && (event.clientX < rect.left || event.clientX >= rect.right ||
+          event.clientY < rect.top || event.clientY >= rect.bottom);
+      };
+      let backdropDown = false;
+      dialog.onpointerdown = event => { backdropDown = outside(event); };
+      dialog.onclick = event => { if (backdropDown && outside(event)) dialog.close(); backdropDown = false; };
+    }
+    $("call-view").onclick = () => { $("call-dialog").showModal(); this.render(); };
+    $("call-dialog").onclose = () => this.syncTiles(this.gallery, $("call-grid"), new Map());
+    $("close-call-view").onclick = () => $("call-dialog").close();
+    for (const layout of ["speaker", "gallery"]) $(layout + "-layout").onclick = () => { this.layout = layout; this.render(); };
+    $("share-screen").onclick = () => this.shareDisplay();
+    $("retry-video").onclick = () => rtc.broker?.join();
     $("close-video").onclick = () => $("video-dialog").close();
     $("video-dialog").onclose = () => {
       $("focus-video").srcObject = null;
@@ -72,6 +91,7 @@ export class RoomMedia {
   join() {
     if (this.rtc.inCall) return;
     this.rtc.inCall = true;
+    this.rtc.broker?.join();
     this.rtc.update();
     this.capture("stream");
   }
@@ -96,10 +116,40 @@ export class RoomMedia {
     this.rtc.update();
   }
 
+  async shareDisplay() {
+    const rtc = this.rtc;
+    if (rtc.display) {
+      rtc.display.getTracks().forEach(track => track.stop());
+      rtc.display = null; rtc.update();
+      return;
+    }
+    if (!rtc.inCall || this.pending.has("display") || !navigator.mediaDevices?.getDisplayMedia) return;
+    const epoch = this.generation;
+    this.pending.add("display"); this.render();
+    $("media-error").textContent = "";
+    try {
+      const media = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      if (this.generation !== epoch) { media.getTracks().forEach(t => t.stop()); return; }
+      const track = media.getVideoTracks()[0];
+      if (!track || track.readyState !== "live") return;
+      track.contentHint = "detail";
+      rtc.display = media;
+      track.onended = () => {
+        if (rtc.display === media) { rtc.display = null; rtc.update(); }
+      };
+    } catch (error) {
+      if (epoch === this.generation && !["NotAllowedError", "AbortError"].includes(error.name))
+        $("media-error").textContent = "Screen sharing unavailable. Check screen recording access in your browser.";
+    } finally {
+      if (epoch === this.generation) { this.pending.delete("display"); rtc.update(); }
+    }
+  }
+
   toggleIncomingVideo() {
     this.rtc.receiveVideo = !this.rtc.receiveVideo;
     for (const peer of this.rtc.peers.values()) {
-      for (const track of peer.remoteVideo?.getVideoTracks() || []) track.enabled = this.rtc.receiveVideo;
+      for (const stream of [peer.remoteVideo, peer.remoteDisplay])
+        for (const track of stream?.getVideoTracks() || []) track.enabled = this.rtc.receiveVideo;
     }
     this.rtc.update();
   }
@@ -107,7 +157,7 @@ export class RoomMedia {
   sendReaction(id, emoji) {
     if (!this.rtc.inCall || !this.video.has(id) || performance.now() < (this.nextReaction || 0)) return;
     this.nextReaction = performance.now() + 250;
-    const target = id === "local" ? this.rtc.id : id;
+    const target = id.replace(/local$/, this.rtc.id);
     const frame = JSON.stringify({ videoReaction: { target, emoji } });
     for (const peer of this.rtc.peers.values()) {
       if (peer.ready && peer.voice) peer.catalog.send(frame);
@@ -116,11 +166,12 @@ export class RoomMedia {
   }
 
   showReaction(target, value, nickname) {
-    const id = target === this.rtc.id ? "local" : target;
+    const id = target.endsWith(this.rtc.id) ? target.slice(0, -this.rtc.id.length) + "local" : target;
     const tile = this.video.get(id);
     const emoji = emojiValue(value);
     if (!this.rtc.inCall || !tile || !emoji) return;
     const overlays = [tile.querySelector(".video-reactions")];
+    if (this.gallery.has(id)) overlays.push(this.gallery.get(id).querySelector(".video-reactions"));
     if (this.focused === id) overlays.push($("focus-reactions"));
     for (const overlay of overlays) {
       const badge = document.createElement("span");
@@ -190,8 +241,12 @@ export class RoomMedia {
     this.generation++;
     this.pending.clear();
     this.rtc.inCall = false;
-    for (const stream of [this.rtc.stream, this.rtc.camera]) stream?.getTracks().forEach(track => track.stop());
-    this.rtc.stream = this.rtc.camera = null;
+    this.rtc.broker?.leave();
+    clearTimeout(this.speakerTimer);
+    this.lead = null;
+    $("video-dialog").close(); $("call-dialog").close();
+    for (const stream of [this.rtc.stream, this.rtc.camera, this.rtc.display]) stream?.getTracks().forEach(track => track.stop());
+    this.rtc.stream = this.rtc.camera = this.rtc.display = null;
     this.deafened = false;
     this.stopMeter();
     $("media-error").textContent = "";
@@ -270,52 +325,107 @@ export class RoomMedia {
     }
     if (!this.audio.size) $("play-voice").hidden = true;
 
-    const cameras = new Map();
-    if (rtc.camera) cameras.set("local", [rtc.camera, `${rtc.nickname} (you)`]);
-    if (rtc.inCall && rtc.receiveVideo) for (const peer of others) {
-      if (peer.voice && peer.video && peer.remoteVideo) cameras.set(peer.id, [peer.remoteVideo, peer.nickname || "Guest"]);
+    const broker = rtc.broker;
+    const waiting = broker && !broker.identity;
+    $("stage-tools").hidden = !rtc.inCall;
+    $("broker-status").textContent = rtc.inCall && waiting ? broker.error || "Connecting encrypted video…" : "";
+    $("retry-video").hidden = !(rtc.inCall && broker?.error);
+    $("toggle-camera").disabled ||= Boolean(waiting && !rtc.camera);
+    $("share-screen").hidden = !navigator.mediaDevices?.getDisplayMedia;
+    $("share-screen").disabled = this.pending.has("display") || Boolean(waiting && !rtc.display);
+    $("share-screen").setAttribute("aria-pressed", String(Boolean(rtc.display)));
+    $("share-screen").querySelector("span").textContent = rtc.display ? "Stop sharing" : "Share screen";
+
+    const feeds = new Map(), participants = new Map();
+    for (const p of people.filter(p => p.voice && rtc.inCall)) {
+      const local = p.id === "local";
+      const name = (p.nickname || "Guest") + (local ? " (you)" : "");
+      const camera = local ? rtc.camera : rtc.receiveVideo && p.video &&
+        (broker ? broker.streams.get(p.brokerId + "/camera") : p.remoteVideo);
+      const display = local ? rtc.display : rtc.receiveVideo && p.display &&
+        (broker ? broker.streams.get(p.brokerId + "/screen_share") : p.remoteDisplay);
+      const talking = Boolean(p.speaking && !p.muted);
+      const face = { name, label: name, stream: camera || null, talking };
+      participants.set(p.id, face);
+      if (camera) feeds.set(p.id, face);
+      if (display) {
+        const screen = { name, label: name + " · Screen", stream: display, screen: true, talking: false };
+        participants.set("screen/" + p.id, screen); feeds.set("screen/" + p.id, screen);
+      }
     }
-    for (const [id, tile] of this.video) {
-      if (cameras.has(id)) continue;
-      tile.querySelector("video").srcObject = null; tile.remove(); this.video.delete(id);
+    this.syncTiles(this.video, $("video-stage"), feeds);
+    $("video-stage").hidden = !feeds.size;
+    if (this.focused) {
+      const feed = feeds.get(this.focused);
+      if (!feed) $("video-dialog").close();
+      else {
+        const video = $("focus-video");
+        if (video.srcObject !== feed.stream) video.srcObject = feed.stream;
+        $("video-title").textContent = feed.label;
+      }
     }
-    for (const [id, [stream, label]] of cameras) {
-      let tile = this.video.get(id);
+    if (!$("call-dialog").open) return;
+    const grid = $("call-grid");
+    grid.dataset.layout = this.layout;
+    grid.style.setProperty("--call-rows", Math.max(1, participants.size - 1));
+    grid.dataset.count = Math.min(participants.size, 5);
+    for (const layout of ["gallery", "speaker"]) $(layout + "-layout").setAttribute("aria-pressed", String(layout === this.layout));
+    this.syncTiles(this.gallery, grid, participants);
+    // Keep the last speaker through silence. In a tie, keep the current speaker.
+    const talking = [...participants.keys()].filter(id => participants.get(id).talking);
+    const next = talking.includes(this.lead) ? this.lead : talking.find(id => id !== "local") || talking[0];
+    const fallback = [...participants.keys()].find(id => id !== "local" && !id.startsWith("screen/")) || "local";
+    const now = performance.now();
+    if (!participants.has(this.lead)) { this.lead = next || fallback; this.switched = now; }
+    else if (next && next !== this.lead) {
+      clearTimeout(this.speakerTimer);
+      if (now - this.switched >= 900) { this.lead = next; this.switched = now; }
+      else this.speakerTimer = setTimeout(() => this.render(), 910 - (now - this.switched));
+    }
+    for (const [id, tile] of this.gallery) tile.classList.toggle("lead", id === this.lead);
+  }
+
+  syncTiles(tiles, parent, feeds) {
+    for (const [id, tile] of tiles) {
+      if (feeds.has(id)) continue;
+      tile.querySelector("video").srcObject = null;
+      tile.remove(); tiles.delete(id);
+    }
+    for (const [id, feed] of feeds) {
+      let tile = tiles.get(id);
       if (!tile) {
         tile = document.createElement("div");
         tile.className = "video-tile";
-        const enlarge = document.createElement("button");
-        enlarge.type = "button";
-        enlarge.className = "video-open";
-        enlarge.onclick = () => {
+        tile.innerHTML = '<button type="button" class="video-open"><video autoplay playsinline muted></video><span class="call-avatar" aria-hidden="true"></span><span class="video-caption"></span></button><div class="video-reactions" role="status"></div>';
+        tile.querySelector(".video-open").onclick = () => {
+          const video = tile.querySelector("video");
+          if (!video.srcObject) return;
           this.focused = id;
-          $("focus-video").srcObject = tile.querySelector("video").srcObject;
+          $("focus-video").srcObject = video.srcObject;
           $("video-title").textContent = tile.querySelector(".video-caption").textContent;
           $("video-dialog").showModal();
         };
-        const player = document.createElement("video");
-        player.autoplay = player.playsInline = player.muted = true;
-        const caption = document.createElement("span");
-        caption.className = "video-caption";
-        enlarge.append(player, caption);
-        const overlay = document.createElement("div");
-        overlay.className = "video-reactions";
-        overlay.setAttribute("role", "status");
-        tile.append(enlarge, reactionButton("React to video", emoji => this.sendReaction(id, emoji)), overlay);
-        this.video.set(id, tile);
-        $("video-stage").append(tile);
+        tile.append(reactionButton("React to video", emoji => this.sendReaction(id, emoji)));
+        parent.append(tile); tiles.set(id, tile);
       }
       const player = tile.querySelector("video");
-      if (player.srcObject !== stream) player.srcObject = stream;
-      tile.querySelector(".video-caption").textContent = label;
-      player.setAttribute("aria-label", `${label} camera`);
-      tile.querySelector(".video-open").setAttribute("aria-label", `Enlarge ${label} video`);
+      player.muted = true;
+      if (player.srcObject !== feed.stream) player.srcObject = feed.stream;
+      player.hidden = !feed.stream;
+      tile.classList.toggle("screen-feed", Boolean(feed.screen));
+      tile.classList.toggle("talking", feed.talking);
+      const avatar = tile.querySelector(".call-avatar");
+      avatar.hidden = Boolean(feed.stream);
+      avatar.textContent = Array.from(feed.name)[0]?.toLocaleUpperCase() || "?";
+      tile.querySelector(".video-caption").textContent = feed.label;
+      const enlarge = tile.querySelector(".video-open");
+      enlarge.disabled = !feed.stream;
+      enlarge.setAttribute("aria-label", feed.stream ? "Enlarge " + feed.label + " video" : feed.name);
+      player.setAttribute("aria-label", feed.label + (feed.screen ? "" : " camera"));
       const react = tile.querySelector(".add-reaction");
-      react.title = `React to ${label} video`;
+      react.hidden = !feed.stream;
+      react.title = "React to " + feed.label + " video";
       react.setAttribute("aria-label", react.title);
-      if (this.focused === id) $("video-title").textContent = label;
     }
-    if (this.focused && !cameras.has(this.focused)) $("video-dialog").close();
-    $("video-stage").hidden = cameras.size === 0;
   }
 }

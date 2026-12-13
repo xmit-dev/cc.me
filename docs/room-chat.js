@@ -63,6 +63,7 @@ export class RoomChat {
       incoming = incoming.then(async () => {
         if (this.socket !== socket) return;
         const message = JSON.parse(data);
+        if (typeof message.videoBroker === "boolean") this.videoBroker = message.videoBroker;
         if (Array.isArray(message.iceServers)) this.events.ice(message.iceServers);
         if (Array.isArray(message.history)) {
           this.before = message.before;
@@ -153,7 +154,7 @@ export class RoomChat {
       const finish = applied => {
         this.pending.delete(request);
         clearTimeout(timer);
-        if (applied) resolve();
+        if (applied) resolve(applied);
         else reject(new Error(applied === false ? failure : "Could not confirm this change. Check the message before retrying."));
       };
       const timer = setTimeout(() => finish(null), 12_000);

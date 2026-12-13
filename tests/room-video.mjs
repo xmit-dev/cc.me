@@ -1,0 +1,78 @@
+// Run against a local, broker-enabled Rooms instance. Uses Chromium's synthetic media device.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+import test from "node:test";
+
+test("one encrypted video upload serves multiple viewers and a wrong media key cannot decode it", {
+  skip: !process.env.ROOMS_VIDEO_TEST_URL,
+  timeout: 100_000,
+}, async () => {
+  const url = new URL(process.env.ROOMS_VIDEO_TEST_URL);
+  assert.ok(["localhost", "127.0.0.1", "[::1]"].includes(url.hostname), "Use a local Rooms test gateway");
+  url.hash = randomUUID();
+  const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || "playwright-core");
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM_EXECUTABLE,
+    args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
+      "--autoplay-policy=no-user-gesture-required", "--disable-renderer-backgrounding",
+      "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows"],
+  });
+  async function join(wrongKey = false) {
+    const context = await browser.newContext({ permissions: ["microphone", "camera"] });
+    await context.addInitScript(wrong => {
+      const Native = RTCPeerConnection;
+      window.testConnections = [];
+      window.RTCPeerConnection = class extends Native {
+        constructor(...args) { super(...args); window.testConnections.push(this); }
+      };
+      if (wrong) {
+        const digest = crypto.subtle.digest.bind(crypto.subtle);
+        crypto.subtle.digest = async (algorithm, input) => {
+          const result = await digest(algorithm, input);
+          if (new TextDecoder().decode(input).startsWith("cc.me rooms v1 video forwarding")) {
+            new Uint8Array(result)[0] ^= 1;
+          }
+          return result;
+        };
+      }
+    }, wrongKey);
+    const page = await context.newPage();
+    await page.goto(url.href);
+    await page.locator("#join-voice").click();
+    return page;
+  }
+  async function stats(type) {
+    const rows = [];
+    for (const pc of window.testConnections) {
+      if (pc.connectionState !== "connected") continue;
+      for (const row of (await pc.getStats()).values()) {
+        if (row.type === type && row.kind === "video") rows.push(row);
+      }
+    }
+    return rows;
+  }
+  try {
+    const sender = await join();
+    await sender.locator("#toggle-camera").click();
+    for (let i = 0; i < 2; i++) {
+      const viewer = await join();
+      await viewer.waitForFunction(() => document.querySelector("#video-stage video")?.videoWidth > 0);
+    }
+    const wrong = await join(true);
+    // Wait for actual inbound encrypted RTP before checking that decoding failed.
+    const deadline = Date.now() + 35_000;
+    let incoming;
+    do {
+      incoming = await wrong.evaluate(stats, "inbound-rtp");
+      if (incoming.some(r => r.packetsReceived > 30)) break;
+      await new Promise(resolve => setTimeout(resolve, 150));
+    } while (Date.now() < deadline);
+    assert.ok(incoming.some(r => r.packetsReceived > 30));
+    assert.ok(incoming.every(r => !r.framesDecoded));
+    assert.equal(await wrong.locator("#video-stage video").evaluateAll(videos => videos.some(v => v.videoWidth > 0)), false);
+    assert.equal((await sender.evaluate(stats, "outbound-rtp")).filter(r => r.framesEncoded > 0).length, 1);
+  } finally {
+    await browser.close();
+  }
+});

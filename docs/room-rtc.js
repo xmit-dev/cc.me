@@ -49,11 +49,13 @@ export class RoomConnections {
   inCall = false;
   stream = null;
   camera = null;
+  display = null;
   receiveVideo = true;
   nickname = "";
   speaking = false;
   typing = false;
   id = null;
+  instance = crypto.randomUUID();
   outgoing = Promise.resolve();
   incoming = Promise.resolve();
 
@@ -64,8 +66,8 @@ export class RoomConnections {
     this.changed = changed;
   }
 
-  newPeer(other) {
-    const peer = new Peer(this, other);
+  newPeer(other, capabilities) {
+    const peer = new Peer(this, other, capabilities);
     this.peers.set(other, peer);
     if (this.id < other) peer.offer().catch(() => peer.fail());
     return peer;
@@ -113,7 +115,7 @@ export class RoomConnections {
     const id = this.id;
     this.outgoing = this.outgoing.then(async () => {
       if (!id || this.id !== id) return;
-      const message = await encrypt(this.key, { ...signal, from: id });
+      const message = await encrypt(this.key, { ...signal, directDisplay: !this.broker, batchIce: true, instance: this.instance, from: id });
       if (this.id === id) this.transport(message);
     }).catch(() => {});
   }
@@ -132,27 +134,36 @@ export class RoomConnections {
         this.peers.delete(signal.from);
         this.changed();
       } else if (signal.type === "presence") {
+        // A lost socket cannot send its leave frame. Retire its previous peer as
+        // soon as the same tab announces its replacement connection.
+        if (!peer && typeof signal.instance === "string" && FILE_ID.test(signal.instance)) {
+          for (const [previousId, previous] of this.peers) {
+            if (previous.instance !== signal.instance) continue;
+            previous.stop();
+            this.peers.delete(previousId);
+          }
+        }
         if (peer) {
           peer.lastSeen = Date.now();
           if (peer.failed && id < signal.from) {
             this.send({ type: "reset", to: signal.from });
-            this.newPeer(signal.from);
+            this.newPeer(signal.from, signal);
           } else if (peer.failed) {
             this.send({ type: "reset_request", to: signal.from });
           }
         } else if (this.peers.size < MAX_PEERS) {
           // A newly discovered peer needs our ID before it sees our offer.
           this.send({ type: "presence", to: signal.from });
-          this.newPeer(signal.from);
+          this.newPeer(signal.from, signal);
           this.changed();
         }
       } else if (signal.type === "reset" && peer && signal.from < id) {
         peer.stop();
-        this.newPeer(signal.from);
+        this.newPeer(signal.from, signal);
       } else if (signal.type === "reset_request" && peer && id < signal.from && Date.now() - peer.created > 5000) {
         peer.stop();
         this.send({ type: "reset", to: signal.from });
-        this.newPeer(signal.from);
+        this.newPeer(signal.from, signal);
       } else if (signal.type === "rtc" && peer) {
         peer.receiveSignal(signal);
       }
@@ -175,7 +186,7 @@ export class RoomConnections {
   setIceServers(servers) {
     this.iceServers = servers;
     for (const peer of this.peers.values()) {
-      if (!peer.stopped) peer.pc.setConfiguration({ iceServers: servers });
+      if (!peer.stopped) peer.pc.setConfiguration({ ...peer.pc.getConfiguration(), iceServers: servers });
     }
   }
 
@@ -202,6 +213,7 @@ export class RoomConnections {
   }
 
   update() {
+    this.broker?.update();
     for (const peer of this.peers.values()) {
       peer.publish();
       peer.updateMedia();
@@ -223,24 +235,35 @@ class Peer {
   failed = false;
   stopped = false;
 
-  constructor(room, id) {
+  constructor(room, id, capabilities) {
+    this.instance = capabilities.instance;
+    this.directDisplay = capabilities.directDisplay === true && !room.broker;
+    this.directCamera = !room.broker || capabilities.directDisplay !== false;
+    this.localCandidates = [];
     this.room = room;
     this.id = id;
-    this.pc = new RTCPeerConnection({ iceServers: room.iceServers });
+    this.pc = new RTCPeerConnection({ iceServers: room.iceServers, bundlePolicy: "max-bundle" });
     this.timer = setTimeout(() => this.fail(), TRANSFER_TIMEOUT);
     this.pc.onicecandidate = ({ candidate }) => {
-      if (candidate) this.sendSignal({ candidate: candidate.toJSON() });
+      if (!candidate) return;
+      if (capabilities.batchIce !== true) { this.sendSignal({ candidate: candidate.toJSON() }); return; }
+      this.localCandidates.push(candidate.toJSON());
+      if (!this.iceTimer) this.iceTimer = setTimeout(() => {
+        this.iceTimer = null;
+        while (this.localCandidates.length) this.sendSignal({ candidates: this.localCandidates.splice(0, 12) });
+      }, 50);
     };
     this.pc.ondatachannel = ({ channel }) => {
       if (channel.label === "catalog" && !this.catalog) this.attachCatalog(channel);
       else if (channel.label.startsWith("file:")) this.serveFile(channel);
       else channel.close();
     };
-    this.pc.ontrack = ({ track }) => {
+    this.pc.ontrack = ({ track, transceiver }) => {
       if (track.kind === "audio") this.remoteAudio = new MediaStream([track]);
       if (track.kind === "video") {
         track.enabled = this.room.receiveVideo;
-        this.remoteVideo = new MediaStream([track]);
+        const cameras = this.pc.getTransceivers().filter(t => t.receiver.track.kind === "video");
+        this[cameras.indexOf(transceiver) === 1 ? "remoteDisplay" : "remoteVideo"] = new MediaStream([track]);
       }
       this.room.changed();
     };
@@ -259,7 +282,8 @@ class Peer {
 
   async offer() {
     this.audioSender = this.pc.addTransceiver("audio", { direction: "sendrecv" }).sender;
-    this.videoSender = this.pc.addTransceiver("video", { direction: "sendrecv" }).sender;
+    if (this.directCamera) this.videoSender = this.pc.addTransceiver("video", { direction: "sendrecv" }).sender;
+    if (this.directDisplay) this.displaySender = this.pc.addTransceiver("video", { direction: "sendrecv" }).sender;
     this.attachCatalog(this.pc.createDataChannel("catalog"));
     await this.pc.setLocalDescription(await this.pc.createOffer());
     this.sendSignal({ description: this.pc.localDescription });
@@ -280,14 +304,21 @@ class Peer {
           for (const transceiver of this.pc.getTransceivers()) {
             transceiver.direction = "sendrecv";
             if (transceiver.receiver.track.kind === "audio") this.audioSender = transceiver.sender;
-            if (transceiver.receiver.track.kind === "video") this.videoSender = transceiver.sender;
+            if (transceiver.receiver.track.kind === "video") {
+              if (!this.videoSender) this.videoSender = transceiver.sender;
+              else this.displaySender = transceiver.sender;
+            }
           }
           await this.pc.setLocalDescription(await this.pc.createAnswer());
           this.sendSignal({ description: this.pc.localDescription });
         }
-      } else if (signal.candidate) {
-        if (this.pc.remoteDescription) await this.pc.addIceCandidate(signal.candidate);
-        else if (this.candidates.length < 64) this.candidates.push(signal.candidate);
+      } else {
+        const candidates = signal.candidate ? [signal.candidate] : signal.candidates;
+        if (!Array.isArray(candidates) || candidates.length > 12) return;
+        for (const candidate of candidates) {
+          if (this.pc.remoteDescription) await this.pc.addIceCandidate(candidate);
+          else if (this.candidates.length < 64) this.candidates.push(candidate);
+        }
       }
     }).catch(() => this.fail());
   }
@@ -316,7 +347,7 @@ class Peer {
       if (update?.videoReaction) {
         const { target, emoji } = update.videoReaction;
         const now = performance.now();
-        if (this.voice && this.room.inCall && typeof target === "string" && target.length === 36 &&
+        if (this.voice && this.room.inCall && typeof target === "string" && FILE_ID.test(target.replace(/^screen\//, "")) &&
             typeof emoji === "string" && emoji.length <= 32 && now >= (this.nextReaction || 0)) {
           this.nextReaction = now + 250;
           this.room.onVideoReaction?.(target, emoji, this.nickname || "Guest");
@@ -352,6 +383,9 @@ class Peer {
         this.voice = update.voice;
         this.muted = update.muted === true;
         this.video = update.video === true;
+        this.display = update.display === true;
+        this.brokerId = typeof update.brokerId === "string" && FILE_ID.test(update.brokerId) ? update.brokerId : null;
+        this.room.broker?.subscribe();
         this.receiveVideo = update.receiveVideo !== false;
         this.nickname = typeof update.nick === "string" ? update.nick.slice(0, 80) : "";
         this.updateMedia();
@@ -366,7 +400,7 @@ class Peer {
     const { inCall, stream, camera, nickname, speaking } = this.room;
     this.catalog.send(JSON.stringify({
       voice: inCall, muted: !stream?.getAudioTracks()[0]?.enabled,
-      video: Boolean(camera), receiveVideo: this.room.receiveVideo, nick: nickname, speaking,
+      video: Boolean(camera), display: Boolean(this.room.display), brokerId: this.room.broker?.identity, receiveVideo: this.room.receiveVideo, nick: nickname, speaking,
     }));
   }
 
@@ -396,10 +430,13 @@ class Peer {
     this.mediaUpdate = this.mediaUpdate.then(async () => {
       if (this.stopped) return;
       const audio = this.voice ? this.room.stream?.getAudioTracks()[0] ?? null : null;
-      const video = this.voice && this.receiveVideo ? this.room.camera?.getVideoTracks()[0] ?? null : null;
+      const direct = !this.room.broker && this.voice && this.receiveVideo;
+      const display = direct ? this.room.display?.getVideoTracks()[0] ?? null : null;
+      const video = direct ? this.room.camera?.getVideoTracks()[0] ?? null : null;
       const changes = [];
       if (this.audioSender && this.audioSender.track !== audio) changes.push(this.audioSender.replaceTrack(audio));
       if (this.videoSender && this.videoSender.track !== video) changes.push(this.videoSender.replaceTrack(video));
+      if (this.displaySender && this.displaySender.track !== display) changes.push(this.displaySender.replaceTrack(display));
       await Promise.all(changes);
     }).catch(() => this.fail());
   }
@@ -461,6 +498,7 @@ class Peer {
     clearTimeout(this.timer);
     clearTimeout(this.typingTimer);
     clearTimeout(this.disconnectTimer);
+    clearTimeout(this.iceTimer);
     this.pc.close();
   }
 }

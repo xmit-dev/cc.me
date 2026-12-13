@@ -573,7 +573,7 @@ fn reply(value: Value, cookie: Option<String>) -> Response {
 pub(super) struct Grant {
     room: String,
     session: Session,
-    epoch: Uuid,
+    pub(super) epoch: Uuid,
     pub admin: bool,
 }
 impl Grant {
@@ -640,6 +640,7 @@ mod tests {
             db: db.clone(),
             sockets: Arc::new(Semaphore::new(2)),
             turn_key: None,
+            broker: None,
             gate: Gate::new(),
         };
         let room = URL_SAFE_NO_PAD.encode(ring::digest::digest(

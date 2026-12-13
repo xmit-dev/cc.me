@@ -1,4 +1,6 @@
 import { droppedFiles, pickedFiles } from "./folders.js";
+import { workspacePanels, nicknameCompletion } from "./workspace.js";
+import { VideoBroker } from "./broker.js";
 import { RoomMedia } from "./media.js";
 import { RoomAccess } from "./access.js";
 import { closeReactions } from "./reactions.js";
@@ -53,6 +55,8 @@ function leave() {
   $("share-picker").open = false;
   const current = room;
   closeReactions();
+  completion.close();
+  $("privacy-details").hidePopover();
   room = null;
   current.transfers.close();
   current.media.leave();
@@ -90,17 +94,15 @@ $("chat-latest").onclick = () => { jumpToLatest(); $("chat-message").focus({ pre
 new ResizeObserver(scrollChat).observe($("chat-log"));
 $("chat-log").addEventListener("load", scrollChat, true);
 
-function setView(view) {
-  $("room").dataset.view = view;
-  $("view-chat").setAttribute("aria-pressed", String(view === "chat"));
-  $("view-files").setAttribute("aria-pressed", String(view === "files"));
-  if (view === "chat" || !smallScreen.matches) {
-    scrollChat();
-    unread = 0;
-  }
-  $("unread").hidden = unread === 0;
+const panels = workspacePanels(() => {
+  if (!room) return;
+  if (panels.visible("chat")) { unread = 0; scrollChat(); }
   $("unread").textContent = unread || "";
-}
+  $("unread").hidden = !unread;
+});
+const completion = nicknameCompletion($("chat-message"), $("nick-options"), () =>
+  Array.from(room?.rtc.peers.values() || []).filter(peer => peer.ready && peer.nickname).map(peer => peer.nickname)
+);
 
 async function roomTitle(fragment, seed) {
   if (/^[A-Za-z0-9_-]{43}$/.test(fragment)) {
@@ -131,6 +133,7 @@ async function openRoom() {
     const [signalKey, chatKey, accessKey] = await Promise.all(purposes.map(async purpose =>
       crypto.subtle.importKey("raw", await roomMaterial(seed, purpose), "AES-GCM", false, ["encrypt", "decrypt"]),
     ));
+    const videoKey = await roomMaterial(seed, moderated ? "moderated video forwarding" : "video forwarding");
     if (opening !== generation) return;
     function mount() {
       if (opening !== generation || room) return;
@@ -150,14 +153,16 @@ async function openRoom() {
           $("chat-wipe").hidden = empty || (moderated && !access?.state?.admin);
           if (mode === "replace") room.followChat = true;
           if (mode !== "prepend") scrollChat();
-          if (smallScreen.matches && $("room").dataset.view !== "chat") {
+          if (!panels.visible("chat")) {
             if (mode === "replace") unread = 0;
             if (mode === "append") unread += records.length;
-            setView("files");
+            $("unread").hidden = !unread;
+            $("unread").textContent = unread || "";
           }
         },
       });
       const rtc = new RoomConnections(signalKey, files, data => chat.signal(data), renderRtc);
+      rtc.videoBroker = new VideoBroker(rtc, () => chat.mutate({ type: "video_ticket" }, "Video unavailable."), videoKey);
       rtc.nickname = $("chat-nickname").value.trim() || "Guest";
       room = { rtc, chat, followChat: true, media: new RoomMedia(rtc), transfers: new Transfers(rtc, roomId) };
       $("room-title").textContent = title;
@@ -178,7 +183,7 @@ async function openRoom() {
       status("chat-error", "");
       $("dropzone").classList.remove("dragging");
       unread = 0;
-      setView("chat");
+      panels.restore();
       $("room").hidden = false;
       $("room-link").value = new URL(`/rooms${location.hash}`, location.origin).href;
       $("chat-log").replaceChildren();
@@ -224,6 +229,7 @@ function renderReconnect() {
 
 function renderRtc() {
   if (!room) return;
+  room.rtc.broker?.subscribe();
   const peers = Array.from(room.rtc.peers.values());
   const connected = peers.filter(peer => peer.ready);
   const failed = peers.filter(peer => peer.failed).length;
@@ -236,6 +242,7 @@ function renderRtc() {
     ? `${nicknameList.format(typing)} ${typing.length === 1 ? "is" : "are"} typing…` : "");
   renderReconnect();
   $("presence-dot").classList.toggle("online", room.chat.ready && Boolean(room.rtc.id));
+  completion.refresh();
   room.media.render();
   room.transfers.refresh();
 }
@@ -243,8 +250,11 @@ function renderRtc() {
 function renderChat() {
   if (!room) return;
   const { chat, rtc } = room;
-  if (chat.ready && !rtc.id) rtc.connect();
-  if (!chat.ready && rtc.id) rtc.disconnect();
+  if (chat.ready && !rtc.id) {
+    rtc.broker = chat.videoBroker ? rtc.videoBroker : null;
+    rtc.connect();
+  }
+  if (!chat.ready && rtc.id) { room.media.leave(); rtc.disconnect(); }
   if (!chat.ready) renderRtc();
   $("chat-older").hidden = !chat.before;
   $("chat-older").disabled = chat.loading;
@@ -306,9 +316,7 @@ $("invite-dialog").onclick = event => {
   const bounds = $("invite-dialog").getBoundingClientRect();
   if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) $("invite-dialog").close();
 };
-$("view-files").onclick = () => setView("files");
-$("view-chat").onclick = () => setView("chat");
-smallScreen.addEventListener("change", () => setView($("room").dataset.view));
+
 const picker = $("share-picker");
 const shareButton = picker.querySelector("summary");
 $("choose-folder").hidden = !("webkitdirectory" in $("share-folder"));
@@ -367,10 +375,10 @@ document.addEventListener("keydown", event => {
       event.ctrlKey || event.altKey || event.metaKey || event.target.closest("input, textarea, select, [contenteditable=true]")) return;
   const inFiles = event.target.closest("#files-panel") ||
     (event.target === document.body && $("files-panel").matches(":hover")) ||
-    (smallScreen.matches && $("room").dataset.view === "files");
+    (smallScreen.matches && panels.visible("files") && !panels.visible("chat"));
   if (event.key !== "/" && (!inFiles || event.key.length !== 1 || !event.key.trim())) return;
   event.preventDefault();
-  if (smallScreen.matches) setView("files");
+  panels.open("files");
   const search = $("file-search");
   search.focus();
   if (event.key === "/") search.select();
@@ -456,6 +464,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) room?.rtc.setTyping(false);
 });
 $("chat-message").onkeydown = event => {
+  if (completion.key(event)) return;
   if (event.key === "ArrowUp" && !event.target.value && !event.isComposing && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
     const latest = Array.from($("chat-log").querySelectorAll(".edit-message")).at(-1);
     if (latest) { event.preventDefault(); latest.click(); }

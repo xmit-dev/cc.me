@@ -1,3 +1,4 @@
+mod broker;
 mod moderation;
 
 use std::{
@@ -35,6 +36,7 @@ const KEEPALIVE: Duration = Duration::from_secs(25);
 #[derive(Clone)]
 struct RoomService {
     gate: moderation::Gate,
+    broker: Option<Arc<broker::Broker>>,
     db: Store,
     sockets: Arc<Semaphore>,
     turn_key: Option<Arc<ring::hmac::Key>>,
@@ -83,6 +85,9 @@ struct RoomEvent {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Incoming {
+    VideoTicket {
+        request: String,
+    },
     Signal {
         data: String,
     },
@@ -161,6 +166,26 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>(db: Store) -> Router<S> {
             "/rooms/folders.js",
             get(|| async { script(include_str!("../docs/room-folders.js")) }),
         )
+        .route(
+            "/rooms/workspace.js",
+            get(|| async { script(include_str!("../docs/room-workspace.js")) }),
+        )
+        .route(
+            "/rooms/broker.js",
+            get(|| async { script(include_str!("../docs/room-broker.js")) }),
+        )
+        .route(
+            "/rooms/livekit/client.mjs",
+            get(|| async { script(include_str!("../docs/livekit/client.mjs")) }),
+        )
+        .route(
+            "/rooms/livekit/worker.js",
+            get(|| async { script(include_str!("../docs/livekit/worker.js")) }),
+        )
+        .route(
+            "/rooms/livekit/LICENSE",
+            get(|| async { include_str!("../docs/livekit/LICENSE") }),
+        )
         .route("/rooms/ws/{room}", get(connect))
         .merge(moderation::routes())
         .route(
@@ -169,6 +194,7 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>(db: Store) -> Router<S> {
         )
         .with_state(RoomService {
             gate: moderation::Gate::new(),
+            broker: broker::Broker::configured().map(Arc::new),
             db,
             sockets: Arc::new(Semaphore::new(512)),
             turn_key: std::env::var("TURN_SECRET")
@@ -236,7 +262,15 @@ fn upgrade(
         .max_frame_size(FRAME_MAX)
         .on_upgrade(move |socket| async move {
             let _permit = permit;
-            if let Err(error) = room_socket(socket, service.db, room, service.turn_key, grant).await
+            if let Err(error) = room_socket(
+                socket,
+                service.db,
+                room,
+                service.turn_key,
+                service.broker,
+                grant,
+            )
+            .await
             {
                 warn!(%error, "room connection closed");
             }
@@ -322,6 +356,7 @@ async fn room_socket(
     db: Store,
     room: String,
     turn_key: Option<Arc<ring::hmac::Key>>,
+    broker: Option<Arc<broker::Broker>>,
     grant: Option<moderation::Grant>,
 ) -> Result<(), flower_client::FlowerError> {
     let mut privileges = if let Some(grant) = &grant {
@@ -337,9 +372,10 @@ async fn room_socket(
         .query("room_history", &json!({ "room": room, "before": null }))
         .await?;
     let mut cursor = history.cursor;
+    let identity = uuid::Uuid::new_v4();
     if !send_json(
         &mut socket,
-        json!({ "history": history.messages, "before": history.before, "iceServers": ice_servers(turn_key.as_deref()) }),
+        json!({ "videoBroker": broker.is_some(), "history": history.messages, "before": history.before, "iceServers": ice_servers(turn_key.as_deref()) }),
     )
     .await
     {
@@ -355,7 +391,6 @@ async fn room_socket(
     let mut frames = 0;
     loop {
         tokio::select! {
-            biased;
             revoked = async { privileges.as_mut().unwrap().next().await }, if privileges.is_some() => {
                 let Some(update) = revoked else { break };
                 update?;
@@ -373,6 +408,11 @@ async fn room_socket(
                         if let Some(grant) = &grant && !grant.valid(&db).await? { break; }
                         let Ok(message) = serde_json::from_str::<Incoming>(&text) else { break };
                         let (kind, data) = match message {
+                            Incoming::VideoTicket { request } if uuid::Uuid::parse_str(&request).is_ok() => {
+                                let ticket = broker.as_ref().map(|b| b.ticket(&room, grant.as_ref().map(|g| g.epoch), identity));
+                                if !send_json(&mut socket, json!({ "reply": request, "applied": ticket })).await { break; }
+                                continue;
+                            }
                             Incoming::Signal { data } if encoded(&data, 24_000) => ("signal", Some(data)),
                             Incoming::Message { data, proof: Some(proof) } if encoded(&data, 40_000) => {
                                 let Some(owner) = message_owner(&proof) else { break };

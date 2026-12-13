@@ -64,8 +64,8 @@
           <div class="room-meta">
             <span class="presence"><span id="presence-dot" aria-hidden="true"></span><span id="room-status" role="status">Connecting…</span></span>
             <button type="button" id="reconnect-room" class="text-action" hidden>Reconnect</button>
-            <span class="secure"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>End-to-end encrypted</span>
-            <p id="room-privacy"></p>
+            <button type="button" class="secure" id="privacy-trigger" popovertarget="privacy-details" title="Room privacy"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>End-to-end encrypted</button>
+            <aside id="privacy-details" popover="auto" aria-labelledby="privacy-title"><h2 id="privacy-title">Room privacy</h2><p id="room-privacy"></p></aside>
           </div>
         </div>
       </div>
@@ -101,15 +101,55 @@
         </div>
         <p class="notice" id="lobby-error" role="alert"></p>
       </section>
-      <div id="room" data-view="chat" hidden>
-        <div class="view-switch" role="group" aria-label="Room view">
-          <button type="button" id="view-chat" aria-pressed="true" aria-controls="chat-panel"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>Chat<span id="unread" aria-label="Unread messages" hidden></span></button>
-          <button type="button" id="view-files" aria-pressed="false" aria-controls="files-panel"><svg class="icon" aria-hidden="true"><use href="#i-transfer"/></svg>Files</button>
+      <div id="room" hidden>
+        <div class="workspace-tools" role="group" aria-label="Room controls">
+          <button type="button" id="manage-room" hidden>Room access</button>
+          <div id="stage-tools" hidden>
+            <button type="button" id="share-screen"><svg class="icon" aria-hidden="true"><use href="#i-display"/></svg><span>Share screen</span></button>
+            <button type="button" id="call-view" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>Call view</button>
+          </div>
         </div>
-        <div class="media-notices"><p id="media-error" role="status"></p><button type="button" class="text-action" id="play-voice" hidden>Play call audio</button></div>
+        <div class="media-notices"><span id="broker-status" role="status"></span><button type="button" id="retry-video" class="text-action" hidden>Retry video</button><p id="media-error" role="status"></p><button type="button" class="text-action" id="play-voice" hidden>Play call audio</button></div>
         <div id="voice-audio" hidden></div>
         <div id="video-stage" aria-label="Call video" hidden></div>
-        <div class="workspace">
+        <div class="workspace" id="workspace">
+          <section class="card chat-panel" id="chat-panel" aria-labelledby="chat-title">
+            <div class="panel-heading"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg><h2 id="chat-title">Text chat</h2>
+              <ul id="roster" aria-label="People in the room"></ul>
+              <button type="button" id="chat-wipe" class="icon-button" aria-label="Wipe history" title="Wipe history" hidden disabled><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
+            </div>
+            <p id="chat-error" class="notice" role="status"></p>
+            <button type="button" class="text-action" id="chat-older" hidden>Load earlier messages</button>
+            <div class="chat-stream">
+              <div id="chat-empty"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg><h3>No messages yet</h3><p>Send the first message below.</p></div>
+              <ol id="chat-log" aria-label="Messages" tabindex="0"></ol>
+              <button type="button" class="button" id="chat-latest" hidden>↓ Latest messages</button>
+            </div>
+            <form id="chat-form">
+              <div class="composer-status">
+                <label class="identity" for="chat-nickname">Chat as <span><input id="chat-nickname" aria-label="Nickname" maxlength="80" required /><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></span></label>
+                <span id="chat-status" role="status" aria-atomic="true"></span>
+              </div>
+              <div class="composer"><div id="nick-options" role="listbox" aria-label="Nickname suggestions" hidden></div><textarea id="chat-message" aria-label="Message" placeholder="Message the room…" aria-autocomplete="list" aria-controls="nick-options" maxlength="5000" rows="1" required></textarea>
+                <button type="submit" id="chat-send" class="button primary" aria-label="Send" title="Send message" disabled><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button></div>
+            </form>
+            <template id="message-actions-template">
+              <div class="message-actions" role="group" aria-label="Message actions">
+                <button type="button" class="icon-button edit-message" aria-label="Edit message" title="Edit message"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></button>
+                <button type="button" class="icon-button delete-message" aria-label="Delete message" title="Delete message"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
+              </div>
+            </template>
+            <template id="message-editor-template">
+              <form class="message-editor">
+                <textarea aria-label="Edit message text" maxlength="5000" rows="2" required></textarea>
+                <strong class="delete-prompt" hidden>Delete this message?</strong>
+                <p class="edit-error" role="status"></p>
+                <div class="edit-buttons"><button type="button" class="button cancel-edit">Cancel</button><button type="submit" class="button primary">Save</button></div>
+              </form>
+            </template>
+          </section>
+
+          <div id="pane-divider" tabindex="0" role="separator" aria-label="Resize Text chat and Files" aria-controls="chat-panel files-panel" aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="60" title="Drag up or down to resize. Double-click to reset."><span id="divider-label"></span><span id="unread" aria-label="Unread messages" hidden></span></div>
           <section class="card files-panel" id="files-panel" tabindex="-1" aria-labelledby="files-title">
             <div class="panel-heading"><svg class="icon" aria-hidden="true"><use href="#i-transfer"/></svg><h2 id="files-title">Files</h2>
               <label class="file-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="file-search" type="search" aria-label="Search files" aria-keyshortcuts="/" placeholder="Search files…" autocomplete="off" /></label>
@@ -141,43 +181,6 @@
               <p class="file-note">Keep this tab open while others download your files.</p>
             </div>
           </section>
-
-          <section class="card chat-panel" id="chat-panel" aria-labelledby="chat-title">
-            <div class="panel-heading"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg><h2 id="chat-title">Channel chat</h2>
-              <ul id="roster" aria-label="People in the room"></ul>
-              <button type="button" class="button" id="manage-room" hidden>Room access</button>
-              <button type="button" id="chat-wipe" class="icon-button" aria-label="Wipe history" title="Wipe history" hidden disabled><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
-            </div>
-            <p id="chat-error" class="notice" role="status"></p>
-            <button type="button" class="text-action" id="chat-older" hidden>Load earlier messages</button>
-            <div class="chat-stream">
-              <div id="chat-empty"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg><h3>No messages yet</h3><p>Send the first message below.</p></div>
-              <ol id="chat-log" aria-label="Messages" tabindex="0"></ol>
-              <button type="button" class="button" id="chat-latest" hidden>↓ Latest messages</button>
-            </div>
-            <form id="chat-form">
-              <div class="composer-status">
-                <label class="identity" for="chat-nickname">Chat as <span><input id="chat-nickname" aria-label="Nickname" maxlength="80" required /><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></span></label>
-                <span id="chat-status" role="status" aria-atomic="true"></span>
-              </div>
-              <div class="composer"><textarea id="chat-message" aria-label="Message" placeholder="Message the channel…" maxlength="5000" rows="1" required></textarea>
-                <button type="submit" id="chat-send" class="button primary" aria-label="Send" title="Send message" disabled><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button></div>
-            </form>
-            <template id="message-actions-template">
-              <div class="message-actions" role="group" aria-label="Message actions">
-                <button type="button" class="icon-button edit-message" aria-label="Edit message" title="Edit message"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></button>
-                <button type="button" class="icon-button delete-message" aria-label="Delete message" title="Delete message"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
-              </div>
-            </template>
-            <template id="message-editor-template">
-              <form class="message-editor">
-                <textarea aria-label="Edit message text" maxlength="5000" rows="2" required></textarea>
-                <strong class="delete-prompt" hidden>Delete this message?</strong>
-                <p class="edit-error" role="status"></p>
-                <div class="edit-buttons"><button type="button" class="button cancel-edit">Cancel</button><button type="submit" class="button primary">Save</button></div>
-              </form>
-            </template>
-          </section>
         </div>
         <dialog id="access-dialog" aria-labelledby="access-title">
           <div class="dialog-heading"><h2 id="access-title">Room access</h2><button type="button" class="icon-button" id="close-access" aria-label="Close room access">×</button></div>
@@ -187,6 +190,10 @@
           <div class="conduct-text" id="member-conduct"></div>
           <button type="button" class="button" id="member-login" hidden>Sign in as admin</button>
           <p id="access-status" class="notice" role="status"></p>
+        </dialog>
+        <dialog id="call-dialog" aria-labelledby="call-title">
+          <div class="dialog-heading"><h2 id="call-title">Call view</h2><div class="layout-choices" role="group" aria-label="Video layout"><button type="button" id="speaker-layout" aria-pressed="true">Speaker</button><button type="button" id="gallery-layout" aria-pressed="false">Gallery</button></div><button type="button" class="icon-button" id="close-call-view" aria-label="Close call view">×</button></div>
+          <div id="call-grid" data-layout="speaker"></div>
         </dialog>
         <dialog id="video-dialog" aria-labelledby="video-title">
           <div class="dialog-heading"><h2 id="video-title"></h2><span id="focus-react"></span><button class="icon-button" id="close-video" type="button" aria-label="Close video"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>

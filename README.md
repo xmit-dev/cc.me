@@ -47,7 +47,15 @@ disconnect when the file is offered again. The browser saves checkpoints
 locally for reloads and verifies the saved prefix before appending. Clear a
 completed browser-storage download after saving it to reclaim its disk space.
 
-Chat shows timestamps, nicknames, and a live participant list. Hover or focus
+**Text chat** sits above **Files**. Drag the horizontal divider up or down.
+Drag it to either edge to collapse a panel and drag it back to reopen. With
+the divider focused, ↑/↓ resize, Home/End collapse, and Enter restores the
+default split. Double-click also resets the split. Your browser remembers
+the height. Select **End-to-end encrypted** to see the room’s privacy details.
+
+Text chat shows timestamps, nicknames, and a live participant list. Type
+`@` to choose a nickname, or type a nickname prefix and press Tab. Arrow keys
+select a match, Enter or Tab inserts it, and Escape dismisses the suggestions. Hover or focus
 your message to edit or delete it. On touchscreens the controls are visible.
 Press ↑ in an empty composer to edit your most recent message. Enter saves,
 Shift+Enter inserts a line break, and Escape cancels. Changes sync to everyone
@@ -63,9 +71,14 @@ then use **Latest messages** to return.
 
 **Join call**
 enables the voice controls. Mute switches off your microphone and deafen silences
-incoming audio. **Hide video** pauses incoming cameras for you. **Show video**
+incoming audio. **Hide video** pauses incoming cameras and shared screens. **Show video**
 resumes them. Your camera has a separate switch and supports 360p, 720p, or
-1080p targets. Each video tile and its enlarged view have a smile button.
+1080p targets. **Share screen** opens the browser’s display picker. The camera
+and display can run together. Sharing ends when you stop it in Rooms, stop
+capture in the browser, or leave the call. Screen sharing sends video only.
+**Call view** offers a gallery and an active-speaker layout that holds the last
+speaker during silence. Click a feed to enlarge it. Click outside the enlarged
+view or press Escape to return. Each video tile and its enlarged view have a smile button.
 Reactions appear briefly on that feed for people watching the call and travel
 over WebRTC.
 
@@ -78,6 +91,33 @@ seven others. ICE uses cluster STUN and falls back to authenticated TURN over
 UDP or TCP at `turn.xmit.dev:3478`. Set `TURN_SECRET` to the cluster coturn
 signing secret to issue short-lived credentials. A local preview can use an
 expiring `TURN_USERNAME` and `TURN_CREDENTIAL` pair.
+
+### Encrypted video relay
+
+With `ROOMS_VIDEO_API_KEY` and `ROOMS_VIDEO_API_SECRET` configured, the gateway
+issues two-minute, video-only LiveKit join tickets on the admitted room socket.
+Expose the SFU’s `/rtc` signaling endpoint on the same origin. Each source
+publishes one VP8 encoding, with simulcast and backup codecs disabled. Audio
+and file transfers continue over peer connections. The eight-person room
+limit still applies. A deployment without the SFU settings uses direct WebRTC.
+
+The browser derives a dedicated 256-bit media key from the invite fragment and
+uses LiveKit’s encoded-frame encryption before publishing. The SFU receives
+opaque room and participant IDs, track types, routing information and traffic
+timing. Nicknames and media keys stay with the browsers. Clients subscribe
+only to encrypted video from connected room peers. A browser without encoded
+transforms can still join voice and text chat. If relay setup fails, retry
+video from the call toolbar. A kick changes the moderated SFU room namespace
+and closes the current calls. Remaining members can rejoin with fresh tickets.
+
+The browser SDK and encryption worker in `docs/livekit` are the published
+`dist/livekit-client.esm.mjs` and `dist/livekit-client.e2ee.worker.js` from
+`livekit-client@2.26.3`, served locally with the package license.
+
+For a local encrypted-video regression run, point `ROOMS_VIDEO_TEST_URL` at
+a broker-enabled local `/rooms` page and run `node --test tests/room-video.mjs`
+with Playwright Core and Chromium installed. `PLAYWRIGHT_CORE` can select the
+package path and `CHROMIUM_EXECUTABLE` can select the browser binary.
 
 ### Moderated rooms
 
