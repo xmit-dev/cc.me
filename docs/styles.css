@@ -577,6 +577,7 @@ input:disabled {
 /* rooms (/rooms) */
 .rooms-front h1 + p {
   margin-top: 0.75em;
+  max-width: none;
 }
 .room-entry-actions {
   display: grid;
