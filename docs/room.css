@@ -264,11 +264,8 @@ dialog label, #join-room label { display: block; font-size: 13px; font-weight: 6
   #call-controls { gap: 2px; }
   #call-controls .call-button { width: 32px; }
   .call { padding: 0; border: 0; }
-  #room-toolbar:has(#call-controls:not([hidden])) #invite-room { width: 36px; padding-inline: 0; }
-  #room-toolbar:has(#call-controls:not([hidden])) .invite-label { display: none; }
-}
-@media (max-width: 900px) {
-  #invite-room .invite-detail { display: none; }
+  #room-toolbar:has(#call-controls:not([hidden])) #invite-room { padding-inline: 6px; }
+  #room-toolbar:has(#call-controls:not([hidden])) #invite-room .icon { display: none; }
 }
 @media (max-width: 760px) {
   .wrap { width: calc(100% - 28px); }
@@ -288,11 +285,10 @@ dialog label, #join-room label { display: block; font-size: 13px; font-weight: 6
   #room-toolbar:has(#call-controls:not([hidden])) { grid-template-columns: auto minmax(0,1fr) auto; grid-template-areas: "meta voice actions" "call call call"; }
 }
 @media (max-width: 420px) {
-  #room-toolbar { column-gap: 4px; }
-  .room-meta { column-gap: 4px; }
-  #join-voice { padding-inline: 8px; gap: 4px; }
-  #invite-room { width: 36px; padding-inline: 0; }
-  #invite-room .invite-label { display: none; }
+  #room-toolbar, .room-meta { column-gap: 2px; }
+  #join-voice { padding-inline: 5px; gap: 4px; }
+  #invite-room { padding-inline: 4px; }
+  #invite-room .icon { display: none; }
 }
 @media (max-width: 405px) {
   .chat-stream { --time-width: 30px; }
