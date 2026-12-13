@@ -1,6 +1,6 @@
 import { DOMPurify, marked } from "./vendor.js";
 import { base64url } from "./rtc.js";
-import { emojiValue, reactionButton } from "./reactions.js";
+import { emojiValue, reactionButton, rememberReaction } from "./reactions.js";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -81,7 +81,7 @@ export class RoomChat {
         } else if (message.message) {
           await this.events.messages([message.message], "append");
         } else if (typeof message.sig === "string") {
-          this.events.signal(message.sig);
+          this.events.signal(message.sig, message.member);
         } else if (message.cl) {
           this.before = null;
           this.loading = false;
@@ -179,6 +179,7 @@ export class RoomChat {
       const data = remove ? null : await this.seal([emoji, this.events.nickname()], `reaction/${id}/${owner}`);
       if (!row.isConnected) return;
       await this.mutate({ type: "react", id, proof: base64url(proof), data }, "Could not update this reaction. The message was removed or its reactions are full.");
+      if (!remove) rememberReaction(emoji);
     } catch (err) {
       if (row.isConnected) error.textContent = err.message;
     } finally { this.reacting.delete(tag); }
@@ -326,10 +327,18 @@ export class RoomChat {
     nickname.tabIndex = 0;
     const name = document.createElement("bdi");
     name.textContent = message[0];
+    const memberCode = record.member && this.events.memberCode(record.member);
+    if (memberCode) {
+      const tag = document.createElement("small");
+      tag.className = "nick-member"; tag.textContent = " · " + memberCode;
+      name.append(tag);
+      nickname.title = message[0] + " · " + memberCode;
+      nickname.setAttribute("aria-label", nickname.title);
+    }
     nickname.append(name);
     // Reveal clipped names over the row without changing its height.
     function revealName() {
-      if (name.scrollWidth <= name.clientWidth) return;
+      if (!memberCode && name.scrollWidth <= name.clientWidth) return;
       nickname.classList.add("expanded");
       const log = nickname.closest("#chat-log").getBoundingClientRect();
       const anchor = nickname.getBoundingClientRect();

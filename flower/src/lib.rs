@@ -156,6 +156,8 @@ mod storage {
     #[derive(FlowerType)]
     pub struct RoomMessage {
         #[flower(default)]
+        pub member: Option<String>,
+        #[flower(default)]
         pub index: Option<u32>,
         #[flower(default)]
         pub owner: Option<String>,
@@ -169,6 +171,8 @@ mod storage {
 
     #[derive(Default, FlowerType)]
     pub struct RoomEvent {
+        #[flower(default)]
+        pub member: Option<String>,
         pub index: u32,
         pub signal: Option<String>,
         pub message: Option<RoomMessage>,
@@ -397,7 +401,7 @@ mod storage {
                 "An admin session is required to clear this room",
             ));
         }
-        write_room(ctx, room, kind.as_str(), data, None)
+        write_room(ctx, room, kind.as_str(), data, None, None)
     }
 
     // The gateway verified the admin against these exact records. Check both
@@ -420,7 +424,7 @@ mod storage {
         {
             return Ok(false);
         }
-        write_room(ctx, format!("mod/{room}"), "wipe", None, None)?;
+        write_room(ctx, format!("mod/{room}"), "wipe", None, None, None)?;
         Ok(true)
     }
 
@@ -434,7 +438,28 @@ mod storage {
         if owner.len() != 43 {
             return Err(fail("invalid_owner", "Invalid message owner"));
         }
-        write_room(ctx, room, "message", Some(data), Some(owner))
+        write_room(ctx, room, "message", Some(data), Some(owner), None)
+    }
+
+    // Only the Rooms gateway holds the storage credential. It takes member from
+    // the admitted WebSocket session, independently of the encrypted payload.
+    #[mutation(http)]
+    pub fn room_member_write(
+        ctx: &mut MutationCtx<'_, '_>,
+        room: String,
+        kind: String,
+        data: String,
+        owner: Option<String>,
+        member: String,
+    ) -> Result<()> {
+        if !room.starts_with("mod/")
+            || member.len() != 36
+            || !matches!(kind.as_str(), "message" | "signal")
+            || owner.as_ref().is_some_and(|v| v.len() != 43)
+        {
+            return Err(fail("invalid_room_frame", "Invalid moderated room frame"));
+        }
+        write_room(ctx, room, &kind, Some(data), owner, Some(member))
     }
 
     fn write_room(
@@ -443,9 +468,11 @@ mod storage {
         kind: &str,
         data: Option<String>,
         owner: Option<String>,
+        member: Option<String>,
     ) -> Result<()> {
         let mut meta = Rooms::get(ctx, &room)?.unwrap_or_default();
         let mut event = RoomEvent {
+            member: None,
             index: meta.event,
             posted: None,
             changed: None,
@@ -456,10 +483,12 @@ mod storage {
         };
         match kind {
             "signal" if data.as_ref().is_some_and(|data| data.len() <= 24_000) => {
+                event.member = member;
                 event.signal = data
             }
             "message" if data.as_ref().is_some_and(|data| data.len() <= 40_000) => {
                 let message = RoomMessage {
+                    member,
                     index: Some(meta.next),
                     revision: 0,
                     reactions: Vec::new(),
@@ -584,6 +613,7 @@ mod storage {
         id: u32,
     ) -> Result<bool> {
         let event = RoomEvent {
+            member: None,
             index: meta.event,
             signal: None,
             message: None,

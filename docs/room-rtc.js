@@ -120,14 +120,17 @@ export class RoomConnections {
     }).catch(() => {});
   }
 
-  receive(data) {
+  receive(data, member) {
     const id = this.id;
     if (!id || typeof data !== "string" || data.length > 24_000) return;
     this.incoming = this.incoming.then(async () => {
       const signal = await decrypt(this.key, data);
       if (this.id !== id || typeof signal?.from !== "string" || !FILE_ID.test(signal.from) ||
           signal.from === id || (signal.to && signal.to !== id)) return;
-      let peer = this.peers.get(signal.from);
+      // Only the authenticated signaling envelope supplies membership.
+      signal.member = member || null;
+      const peer = this.peers.get(signal.from);
+      if (peer && peer.member !== signal.member) return;
       if (signal.type === "leave") {
         if (!peer) return;
         peer.stop();
@@ -138,7 +141,7 @@ export class RoomConnections {
         // soon as the same tab announces its replacement connection.
         if (!peer && typeof signal.instance === "string" && FILE_ID.test(signal.instance)) {
           for (const [previousId, previous] of this.peers) {
-            if (previous.instance !== signal.instance) continue;
+            if (previous.instance !== signal.instance || previous.member !== signal.member) continue;
             previous.stop();
             this.peers.delete(previousId);
           }
@@ -241,6 +244,7 @@ class Peer {
     this.directCamera = !room.broker || capabilities.directDisplay !== false;
     this.localCandidates = [];
     this.room = room;
+    this.member = capabilities.member;
     this.id = id;
     this.pc = new RTCPeerConnection({ iceServers: room.iceServers, bundlePolicy: "max-bundle" });
     this.timer = setTimeout(() => this.fail(), TRANSFER_TIMEOUT);

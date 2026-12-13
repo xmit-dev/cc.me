@@ -50,6 +50,8 @@ struct Reaction {
 
 #[derive(Serialize, Deserialize)]
 struct RoomMessage {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    member: Option<uuid::Uuid>,
     index: Option<u32>,
     owner: Option<String>,
     #[serde(default)]
@@ -77,6 +79,7 @@ struct Events {
 
 #[derive(Deserialize)]
 struct RoomEvent {
+    member: Option<uuid::Uuid>,
     title: Option<String>,
     changed: Option<u32>,
     signal: Option<String>,
@@ -155,6 +158,10 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>(db: Store) -> Router<S> {
         .route(
             "/rooms/chat.js",
             get(|| async { script(include_str!("../docs/room-chat.js")) }),
+        )
+        .route(
+            "/rooms/emoji.js",
+            get(|| async { script(include_str!("../docs/room-emoji.js")) }),
         )
         .route(
             "/rooms/reactions.js",
@@ -468,7 +475,11 @@ async fn room_socket(
                             Incoming::Signal { data } if encoded(&data, 24_000) => ("signal", Some(data)),
                             Incoming::Message { data, proof: Some(proof) } if encoded(&data, 40_000) => {
                                 let Some(owner) = message_owner(&proof) else { break };
-                                db.mutate::<()>("room_post", &json!({ "room": room, "data": data, "owner": owner })).await?;
+                                if let Some(g) = &grant {
+                                    db.mutate::<()>("room_member_write", &json!({"room":room,"kind":"message","data":data,"owner":owner,"member":g.member()})).await?;
+                                } else {
+                                    db.mutate::<()>("room_post", &json!({ "room": room, "data": data, "owner": owner })).await?;
+                                }
                                 continue;
                             }
                             Incoming::Revise { request, id, revision, proof, data } if uuid::Uuid::parse_str(&request).is_ok() && data.as_ref().is_none_or(|s| encoded(s, 40_000)) => {
@@ -495,7 +506,11 @@ async fn room_socket(
                             }
                             _ => break,
                         };
-                        db.mutate::<()>("room_write", &json!({ "room": room, "kind": kind, "data": data })).await?;
+                        if let Some(g) = &grant {
+                            db.mutate::<()>("room_member_write", &json!({"room":room,"kind":kind,"data":data,"owner":null,"member":g.member()})).await?;
+                        } else {
+                            db.mutate::<()>("room_write", &json!({ "room": room, "kind": kind, "data": data })).await?;
+                        }
                     }
                     Some(Ok(Message::Pong(_) | Message::Ping(_))) => {}
                     _ => break,
@@ -510,7 +525,7 @@ async fn room_socket(
                 cursor = events.cursor;
                 for event in events.events {
                     let message = if let Some(title) = event.title { json!({ "title": title }) }
-                        else if let Some(data) = event.signal { json!({ "sig": data }) }
+                        else if let Some(data) = event.signal { json!({ "sig": data, "member": event.member }) }
                         else if let Some(id) = event.changed { json!({ "change": id, "message": event.message }) }
                         else if let Some(message) = event.message { json!({ "message": message }) }
                         else { json!({ "cl": event.wiped }) };

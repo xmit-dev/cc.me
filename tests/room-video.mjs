@@ -203,3 +203,115 @@ test("Call view fills the browser window and fullscreen can be toggled without l
     await browser.close();
   }
 });
+
+test("an encrypted relay disconnect retries automatically while voice stays joined", {
+  skip: !process.env.ROOMS_VIDEO_TEST_URL,
+  timeout: 60_000,
+}, async () => {
+  const { url, browser } = await videoFixture();
+  try {
+    const page = await browser.newPage({ permissions: ["microphone", "camera"] });
+    await page.goto(url.href);
+    await page.evaluate(async () => {
+      const { Room, RoomEvent, DisconnectReason } = await import("/rooms/livekit/client.mjs");
+      const emit = Room.prototype.emit;
+      window.videoConnections = [];
+      Room.prototype.emit = function (event, ...args) {
+        if (event === RoomEvent.Connected) window.videoConnections.push(this);
+        return emit.call(this, event, ...args);
+      };
+      window.dropVideo = () => window.videoConnections[0].emit(RoomEvent.Disconnected, DisconnectReason.MEDIA_FAILURE);
+    });
+    await page.locator("#join-voice").click();
+    await page.locator("#mute-voice").click();
+    await page.locator("#toggle-camera").click();
+    await page.waitForFunction(() => document.querySelector("#camera-grid video")?.videoWidth > 0);
+    await page.evaluate(() => window.dropVideo());
+    await page.locator("#broker-status").getByText(/Retrying/).waitFor();
+    await page.waitForFunction(() => window.videoConnections.length >= 4 &&
+      document.querySelector("#camera-grid video")?.videoWidth > 0);
+    assert.equal(await page.locator("#mute-voice").getAttribute("aria-pressed"), "true");
+    assert.ok(await page.locator("#join-voice").isHidden());
+  } finally {
+    await browser.close();
+  }
+});
+
+test("reaction search resolves shortcodes and remembers the selected variant across reloads", {
+  skip: !process.env.ROOMS_VIDEO_TEST_URL,
+}, async () => {
+  const { url, browser } = await videoFixture();
+  try {
+    const page = await browser.newPage();
+    await page.goto(url.href);
+    await page.locator("#chat-message").fill("Pick a reaction");
+    await page.locator("#chat-send").click();
+    const row = page.locator(".chat-line").last();
+    const picker = page.getByRole("dialog", { name: "Choose a reaction" });
+    async function open() {
+      await row.hover();
+      await row.getByRole("button", { name: "React to message" }).click();
+    }
+    for (const [query, emoji] of [[":+1:", "👍"], ["🧑🏾‍🚀", "🧑🏾‍🚀"]]) {
+      await open();
+      const search = picker.getByRole("searchbox");
+      await search.fill(query);
+      await search.press("Enter");
+      await row.locator(".message-reactions").getByText(emoji + " 1").waitFor();
+    }
+    await page.reload();
+    await open();
+    assert.deepEqual(await picker.locator("section button").allTextContents(), ["🧑🏾‍🚀", "👍"]);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("the roster kicks the selected membership when nicknames match", {
+  skip: !process.env.ROOMS_VIDEO_TEST_URL,
+  timeout: 60_000,
+}, async () => {
+  const { url, browser } = await videoFixture();
+  try {
+    url.hash = "";
+    const admin = await browser.newPage();
+    const cdp = await admin.context().newCDPSession(admin);
+    await cdp.send("WebAuthn.enable");
+    await cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
+      protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true,
+      isUserVerified: true, automaticPresenceSimulation: true,
+    } });
+    await admin.goto(url.href);
+    await admin.locator("#create-moderated").click();
+    await admin.locator("#create-passkey").click();
+    await admin.locator("#manage-room").click();
+    async function admit() {
+      const page = await browser.newPage();
+      await page.goto(admin.url());
+      await page.locator("#lobby-name").fill("same-name");
+      await page.locator("#join-lobby").click();
+      const request = admin.locator("#waiting-list li").filter({ hasText: "same-name" });
+      await request.waitFor();
+      const id = await request.locator("span").getAttribute("title");
+      await request.getByRole("button", { name: "Admit" }).click();
+      await page.locator("#room").waitFor();
+      return { page, id };
+    }
+    const first = await admit(), second = await admit();
+    await admin.locator("#close-access").click();
+    await second.page.locator("#chat-message").fill("From the second member");
+    await second.page.locator("#chat-send").click();
+    const author = admin.locator(".chat-line").filter({ hasText: "From the second member" }).locator(".nick");
+    await author.waitFor();
+    assert.ok((await author.getAttribute("title")).includes(second.id.slice(0, 8)));
+    assert.equal(await second.page.locator("#roster button").count(), 0);
+    admin.once("dialog", dialog => dialog.accept());
+    await admin.locator('#roster button[data-member="' + second.id + '"]').click();
+    await second.page.locator("#lobby").waitFor();
+    await admin.locator("#manage-room").click();
+    assert.ok(await admin.locator('#member-list span[title="' + first.id + '"]').isVisible());
+    assert.equal(await admin.locator('#member-list span[title="' + second.id + '"]').count(), 0);
+  } finally {
+    await browser.close();
+  }
+});

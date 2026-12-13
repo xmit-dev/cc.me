@@ -24,8 +24,11 @@ export class VideoBroker {
     this.streams = new Map();
   }
 
-  async join() {
+  async join(retrying = false) {
+    const attempts = retrying ? this.attempts : 0;
     this.leave();
+    if (!this.rtc.inCall || !this.rtc.id || this.rtc.broker !== this) return;
+    this.attempts = attempts;
     const call = this.call = { tracks: new Map(), writes: Promise.resolve() };
     this.error = "";
     this.rtc.changed();
@@ -40,9 +43,20 @@ export class VideoBroker {
       call.sdk = sdk;
       const relay = await encryptedRelay(sdk, this.key, call);
       if (this.call !== call) { disconnect(call); return; }
-      const failed = () => this.fail(call, "Encrypted video disconnected. Retry to rejoin.");
-      call.worker.addEventListener("error", failed);
-      relay.on(sdk.RoomEvent.Disconnected, failed);
+      call.worker.addEventListener("error", () => this.fail(call, "The video encryption worker stopped."));
+      relay.on(sdk.RoomEvent.Disconnected, reason => {
+        const cause = sdk.DisconnectReason?.[reason];
+        const message = {
+          SERVER_SHUTDOWN: "The video relay restarted.",
+          DUPLICATE_IDENTITY: "The relay replaced this video connection.",
+          SIGNAL_CLOSE: "The video signaling connection closed.",
+          CONNECTION_TIMEOUT: "The video relay connection timed out.",
+          MEDIA_FAILURE: "The video network connection failed.",
+          PARTICIPANT_REMOVED: "The video relay removed this connection.",
+        }[cause] || "The connection to the encrypted video relay was lost.";
+        this.fail(call, message, cause !== "PARTICIPANT_REMOVED");
+      });
+      relay.on(sdk.RoomEvent.Reconnected, () => { if (this.call === call) this.rtc.update(); });
       relay.on(sdk.RoomEvent.TrackPublished, () => this.subscribe());
       relay.on(sdk.RoomEvent.TrackSubscribed, (track, pub, participant) => {
         if (this.call !== call || !pub.isEncrypted || !this.accepts(participant.identity, pub.source)) {
@@ -68,9 +82,11 @@ export class VideoBroker {
       if (this.call !== call) { await relay.disconnect(false); return; }
       if (!relay.localParticipant.isE2EEEnabled) throw new Error("Video encryption unavailable.");
       this.identity = identity;
+      this.stableTimer = setTimeout(() => { this.attempts = 0; }, 30_000);
       this.rtc.update();
     } catch (error) {
-      this.fail(call, error.message?.startsWith("This browser") ? error.message : "Could not connect encrypted video. Retry to rejoin.");
+      const unsupported = error.message?.startsWith("This browser") || error.message === "Video encryption unavailable.";
+      this.fail(call, unsupported ? error.message : "Could not connect to the encrypted video relay.", !unsupported);
     }
   }
 
@@ -166,17 +182,27 @@ export class VideoBroker {
           if (kind === "camera" && this.call === call && this.rtc.camera && !call.preview) this.startPreview(call);
         }
       }
-    }).catch(() => this.fail(call, "Could not publish encrypted video. Retry to rejoin."));
+    }).catch(() => this.fail(call, "Could not publish encrypted video."));
   }
 
-  fail(call, message) {
+  fail(call, message, retry = true) {
     if (this.call !== call) return;
+    const attempts = this.attempts;
     this.leave();
     this.error = message;
+    if (retry && this.rtc.inCall && this.rtc.id && this.rtc.broker === this) {
+      const seconds = Math.min(30, 2 ** Math.min(attempts + 1, 5));
+      this.attempts = attempts + 1;
+      this.error += " Retrying in " + seconds + "s.";
+      this.retryTimer = setTimeout(() => this.join(true), seconds * 1000);
+    }
     this.rtc.update();
   }
 
   leave() {
+    clearTimeout(this.retryTimer);
+    clearTimeout(this.stableTimer);
+    this.attempts = 0;
     const call = this.call;
     this.call = null;
     this.identity = null;

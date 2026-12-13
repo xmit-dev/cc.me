@@ -1,4 +1,4 @@
-import { emojiValue, reactionButton } from "./reactions.js";
+import { emojiValue, reactionButton, rememberReaction } from "./reactions.js";
 
 import { DirectCameraPreview } from "./camera-preview.js";
 import { splitter } from "./workspace.js";
@@ -176,8 +176,9 @@ export class RoomMedia {
   pending = new Set();
   generation = 0;
 
-  constructor(rtc) {
+  constructor(rtc, access) {
     this.rtc = rtc;
+    this.access = access;
     this.directPreview = new DirectCameraPreview(rtc);
     this.quality = "720";
     try {
@@ -302,6 +303,7 @@ export class RoomMedia {
       if (peer.ready && peer.voice) peer.catalog.send(frame);
     }
     this.showReaction(target, emoji, this.rtc.nickname);
+    rememberReaction(emoji);
   }
 
   showReaction(target, value, nickname) {
@@ -429,21 +431,7 @@ export class RoomMedia {
     $("video-quality").disabled = this.pending.has("camera") || this.pending.has("quality");
     $("video-quality").title = `Webcam quality (${this.quality}p)`;
 
-    const roster = $("roster");
-    const chips = people.map(person => {
-      const speaking = person.voice && !person.muted && person.speaking;
-      const name = person.nickname || "Guest";
-      const state = speaking ? "speaking" : person.voice ? person.muted ? "muted" : "in call" : "in room";
-      const chip = document.createElement("li");
-      chip.classList.toggle("talking", Boolean(speaking));
-      chip.title = `${name} · ${state}`;
-      chip.setAttribute("aria-label", chip.title);
-      const label = document.createElement("span");
-      label.textContent = name + (person.id === "local" ? " (you)" : "");
-      chip.append(icon(speaking ? "speaking" : person.voice ? "mic" : "people"), label);
-      return chip;
-    });
-    roster.replaceChildren(...chips);
+    this.renderRoster(people);
 
     const audible = new Map((rtc.inCall ? others : []).filter(peer => peer.voice && peer.remoteAudio).map(peer => [peer.id, peer.remoteAudio]));
     for (const [id, player] of this.audio) {
@@ -519,6 +507,51 @@ export class RoomMedia {
       else this.speakerTimer = setTimeout(() => this.render(), 910 - (now - this.switched));
     }
     for (const [id, tile] of this.gallery) tile.classList.toggle("lead", id === (this.pinned || this.lead));
+  }
+
+  renderRoster(people) {
+    const roster = $("roster"), access = this.access;
+    const rows = people.map(person => {
+      const self = person.id === "local";
+      const name = person.nickname || "Guest";
+      const member = self ? access?.state?.me : person.member;
+      const duplicate = people.some(other => other !== person && (other.nickname || "Guest") === name);
+      const code = member ? access.memberCode(member) : duplicate && !access ? "#" + (self ? this.rtc.id : person.id)?.slice(0, 8) : "";
+      const talking = Boolean(person.voice && !person.muted && person.speaking);
+      const label = name + (code ? " · " + code : "") + (self ? " (you)" : "");
+      const kick = !self && access?.canKick(member);
+      return { id: person.id, name, member, label, talking, voice: person.voice, kick: Boolean(kick) };
+    });
+    // Keep buttons under the pointer and keyboard focus as speaking indicators change.
+    const signature = JSON.stringify(rows.map(row => [row.id, row.label, row.member, row.kick]));
+    if (signature !== this.rosterSignature) {
+      this.rosterSignature = signature;
+      const focused = roster.contains(document.activeElement) && document.activeElement.dataset.member;
+      roster.replaceChildren(...rows.map(row => {
+        const chip = document.createElement("li"), text = document.createElement("span");
+        const nick = document.createElement("bdi");
+        nick.textContent = row.name;
+        text.append(nick, row.label.slice(row.name.length));
+        const content = [icon("people"), text];
+        if (row.kick) {
+          const action = document.createElement("button");
+          action.type = "button"; action.dataset.member = row.member;
+          action.title = "Kick " + row.label; action.setAttribute("aria-label", action.title);
+          action.append(...content);
+          action.onclick = () => access.kick(row.member, row.name);
+          chip.append(action);
+        } else chip.append(...content);
+        return chip;
+      }));
+      if (focused) Array.from(roster.querySelectorAll("button")).find(el => el.dataset.member === focused)?.focus({preventScroll:true});
+    }
+    rows.forEach((row, index) => {
+      const chip = roster.children[index];
+      const state = row.talking ? "speaking" : row.voice ? "in call" : "in room";
+      chip.classList.toggle("talking", row.talking);
+      chip.title = row.label + " · " + state;
+      chip.querySelector("use").setAttribute("href", row.talking ? "#i-speaking" : row.voice ? "#i-mic" : "#i-people");
+    });
   }
 
   syncTiles(tiles, view, people, screens) {

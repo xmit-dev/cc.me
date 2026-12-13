@@ -215,6 +215,25 @@ export class RoomAccess {
   joinEnabled() {
     $("join-lobby").disabled = this.acting || !this.state || (Boolean(this.state.code) && !$("accept-code").checked) || !$("lobby-name").value.trim();
   }
+  memberCode(id) {
+    const ids = this.state?.people || [];
+    let length = 8;
+    while (length < id.length && ids.some(person => person.id !== id && person.id.startsWith(id.slice(0, length)))) length++;
+    return "#" + id.slice(0, length);
+  }
+  canKick(id) {
+    const person = this.state?.people?.find(person => person.id === id);
+    return this.state?.admin && person && (person.role !== "admin" || this.state.admins > 1);
+  }
+  kick(id, nickname) {
+    if (!this.canKick(id)) return;
+    const label = this.memberCode(id) + " (" + nickname.replace(/\p{Bidi_Control}/gu, "") + ")";
+    if (!confirm("Kick " + label + " from this room?")) return;
+    $("access-status").textContent = "";
+    this.run(() => this.post("decide", {action:"kick", person:id, revision:this.state.revision})).then(() => {
+      if (!this.closed && $("access-status").textContent && !$("access-dialog").open) $("access-dialog").showModal();
+    });
+  }
   people(id, list) {
     const target = $(id);
     target.replaceChildren();
@@ -222,7 +241,7 @@ export class RoomAccess {
     for (const person of list) {
       const li = document.createElement("li");
       const name = document.createElement("span");
-      name.textContent = person.name + (person.id===this.state.me ? " (you)" : "");
+      name.textContent = person.name + " · " + this.memberCode(person.id) + (person.id===this.state.me ? " (you)" : "");
       name.title = person.id;
       li.append(name);
       const role = document.createElement("small");
@@ -231,7 +250,8 @@ export class RoomAccess {
       const action = (label, value) => {
         const button = document.createElement("button");
         button.type = "button"; button.className="button"; button.textContent = label;
-        button.onclick = () => this.run(() => this.post("decide", {action:value,person:person.id,revision:this.state.revision}));
+        button.onclick = label === "Kick" ? () => this.kick(person.id, person.name)
+          : () => this.run(() => this.post("decide", {action:value,person:person.id,revision:this.state.revision}));
         li.append(button);
       };
       if (person.role==="waiting") action("Admit","approve");

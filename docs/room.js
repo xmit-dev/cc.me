@@ -157,7 +157,8 @@ async function openRoom() {
         title: data => { if (!moderated) return titles.receive(data); },
         nickname: () => rtc.nickname,
         ice: servers => rtc.setIceServers(servers),
-        signal: data => rtc.receive(data),
+        signal: (data, member) => rtc.receive(data, member),
+        memberCode: id => access?.memberCode(id),
         messages: async (records, mode) => {
           const log = $("chat-log");
           await chat.render(records, log, mode, () => room?.chat === chat);
@@ -178,7 +179,7 @@ async function openRoom() {
       const rtc = new RoomConnections(signalKey, files, data => chat.signal(data), renderRtc);
       rtc.videoBroker = new VideoBroker(rtc, preview => chat.mutate({ type: "video_ticket", preview }, "Video unavailable."), videoKey);
       rtc.nickname = $("chat-nickname").value.trim() || "Guest";
-      room = { rtc, chat, followChat: true, media: new RoomMedia(rtc), transfers: new Transfers(rtc, roomId) };
+      room = { rtc, chat, followChat: true, media: new RoomMedia(rtc, access), transfers: new Transfers(rtc, roomId) };
       $("room-privacy").textContent = moderated ? "The invite contains the encryption key. Admission requires admin approval." : generated
         ? "The invite link is the only key to this room."
         : "The name in the invite link is the encryption key. Anyone who knows or guesses it can join.";
@@ -223,6 +224,7 @@ async function openRoom() {
         if (titles.closed) return;
         titles.setEditable(Boolean(state.admin && state.admitted));
         updateWipeButton();
+        room?.media.render();
         await titles.receive(state.title ?? null);
       });
     } else mount();
@@ -445,6 +447,10 @@ $("chat-nickname").value ||= `Guest-${base64url(crypto.getRandomValues(new Uint8
 function updateNickname() {
   const input = $("chat-nickname");
   input.value = input.value.trim() || room.rtc.nickname;
+  if (access?.state?.admitted && input.value !== room.rtc.nickname) {
+    const current = access;
+    current.run(async () => current.post("set_label", { label: await current.label() }));
+  }
   room.rtc.nickname = input.value;
   room.rtc.update();
   try { localStorage.setItem("cc.me room nickname", input.value); } catch {}

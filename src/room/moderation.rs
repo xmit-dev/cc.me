@@ -219,6 +219,9 @@ pub(super) enum Command {
         label: String,
         accepted: Option<Uuid>,
     },
+    SetLabel {
+        label: String,
+    },
     SetTitle {
         previous: Option<String>,
         data: String,
@@ -486,6 +489,19 @@ async fn access(
         other => {
             let p = policy.as_mut().ok_or_else(denied)?;
             match other {
+                Command::SetLabel { label } => {
+                    if !p.admitted(session) {
+                        return Err(denied());
+                    }
+                    if !encoded(&label, 1024) {
+                        return Err(invalid());
+                    }
+                    p.people
+                        .iter_mut()
+                        .find(|person| person.id == id)
+                        .ok_or_else(denied)?
+                        .label = label;
+                }
                 Command::Request { label, accepted } => {
                     if !encoded(&label, 1024) || (p.code.is_some() && p.revision != accepted) {
                         return Err(conflict());
@@ -620,6 +636,9 @@ pub(super) struct Grant {
     pub(super) epoch: Uuid,
 }
 impl Grant {
+    pub fn member(&self) -> Uuid {
+        self.session.id
+    }
     pub fn watch_key(&self) -> String {
         epoch_key(&self.room)
     }

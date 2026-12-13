@@ -66,8 +66,12 @@ in the room. Each browser profile keeps its own room-specific author key.
 Clearing site data loses edit access. Messages sent before author keys were
 introduced remain readable.
 
-Use the smile button on a message to react. Choose a quick reaction or enter
-an emoji from your keyboard. Click a reaction count to add or remove yours.
+Drag the divider beside message authors to resize the nickname column. It starts
+at 12 characters. Double-click the divider to reset it.
+
+Use the smile button on a message or video to browse emoji by category or
+search by name, glyph, or shortcode such as `:+1:`. The picker remembers your
+last 16 distinct reactions in this browser. Click a reaction count to add or remove yours.
 Emoji and nicknames are encrypted with the room key and saved with the message.
 Chat follows new messages at the bottom. Scroll up to read earlier posts,
 then use **Latest messages** to return.
@@ -80,7 +84,9 @@ arrow selects a 360p, 720p, or 1080p target. **Share screen** opens the
 browser’s display picker. The camera and display can run together. Sharing
 ends when you stop it in Rooms, stop capture in the browser, or leave the
 call. A signaling reconnect automatically restores the call for admitted
-participants, preserving microphone, camera, and deafen settings. Screen sharing sends video only.
+participants, preserving microphone, camera, and deafen settings. The video relay
+retries transient failures with increasing delays up to 30 seconds. **Retry video**
+starts an immediate attempt. Screen sharing sends video only.
 **Call view** fills the browser window. The expand button in the top right enters
 fullscreen. Use it again to return to the window, or close Call view to return
 to the room and stay on the call. Move the pointer, tap, or use Tab to reach
@@ -94,6 +100,12 @@ to reveal the controls. Reactions travel from the bottom to the top of the feed;
 reduced-motion mode shows them in place.
 Reactions appear briefly on that feed for people watching the call and travel
 over WebRTC.
+
+In moderated rooms, members have a room-specific ID alongside their roster
+name and in the lobby and member lists. Hover or focus a message author to
+see the ID on messages posted since this feature was introduced. Admins can
+click a participant in the roster to confirm a kick. Nicknames can change
+without changing which membership the kick targets.
 
 In an open room, the name or generated invite fragment is the only access secret. Anyone
 who knows or guesses it can join and read saved chat. The browser derives a

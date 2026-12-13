@@ -84,7 +84,62 @@ export function splitter(divider, container, defaultSize, storageKey, update) {
   return { restore, reset, get size() { return size; } };
 }
 
+function nicknameDivider() {
+  const handle = $("nick-divider"), stream = handle.parentElement;
+  const key = "cc.me nickname column width";
+  const max = () => Math.max(32, stream.clientWidth - 170);
+  const width = () => {
+    const css = getComputedStyle(stream);
+    return Math.round(handle.offsetLeft - ["--line-inset", "--time-width", "--line-gap"]
+      .reduce((total, name) => total + parseFloat(css.getPropertyValue(name)), 0));
+  };
+  function measure() {
+    if (!handle.getClientRects().length) return;
+    handle.setAttribute("aria-valuemax", max());
+    handle.setAttribute("aria-valuenow", width());
+    handle.setAttribute("aria-valuetext", width() + " pixels");
+  }
+  function set(pixels) {
+    stream.style.setProperty("--nick-width", Math.max(32, Math.min(max(), Math.round(pixels))) + "px");
+    measure();
+  }
+  function save() {
+    try { localStorage.setItem(key, stream.style.getPropertyValue("--nick-width")); } catch {}
+  }
+  function reset() { stream.style.removeProperty("--nick-width"); measure(); save(); }
+  try {
+    const value = localStorage.getItem(key);
+    if (value && /^\d+px$/.test(value)) stream.style.setProperty("--nick-width", value);
+  } catch {}
+  let start, initial;
+  handle.onpointerdown = e => {
+    if (!e.isPrimary || e.button !== 0) return;
+    start = e.clientX; initial = width();
+    handle.setPointerCapture(e.pointerId);
+    handle.toggleAttribute("data-dragging", true);
+    document.body.classList.add("resizing");
+  };
+  handle.onpointermove = e => { if (handle.hasPointerCapture(e.pointerId)) set(initial + e.clientX - start); };
+  handle.onlostpointercapture = () => {
+    handle.removeAttribute("data-dragging"); document.body.classList.remove("resizing"); save();
+  };
+  handle.ondblclick = reset;
+  handle.onkeydown = e => {
+    const step = e.shiftKey ? 10 : 1;
+    if (e.key === "ArrowLeft") set(width() - step);
+    else if (e.key === "ArrowRight") set(width() + step);
+    else if (e.key === "Home") set(32);
+    else if (e.key === "End") set(max());
+    else if (e.key === "Enter") reset();
+    else return;
+    e.preventDefault(); save();
+  };
+  const observer = new ResizeObserver(measure);
+  observer.observe(stream); observer.observe(handle);
+}
+
 export function workspacePanels(changed) {
+  nicknameDivider();
   const layout = $("room-layout"), work = $("workspace");
   const paneDivider = $("pane-divider"), videoDivider = $("video-divider");
   const wide = matchMedia("(min-width: 900px)");
