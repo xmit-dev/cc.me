@@ -71,13 +71,14 @@ function showPicker(trigger, pick) {
   };
   custom.append(input, add);
   picker.append(choices, custom);
-  (trigger.closest("dialog[open]") || document.body).append(picker);
+  (trigger.closest(":fullscreen, dialog[open]") || document.body).append(picker);
   const align = () => {
     if (!trigger.isConnected || !trigger.getClientRects().length) { picker.hidePopover(); return; }
     const anchor = trigger.getBoundingClientRect();
     const { width, height } = picker.getBoundingClientRect();
+    const video = trigger.parentElement.classList.contains("video-tile");
     picker.style.left = Math.max(4, Math.min(anchor.right - width, innerWidth - width - 4)) + "px";
-    picker.style.top = (anchor.bottom + height + 4 > innerHeight
+    picker.style.top = ((video && anchor.top >= height + 4) || anchor.bottom + height + 4 > innerHeight
       ? Math.max(4, anchor.top - height - 4) : anchor.bottom + 4) + "px";
   };
   picker.addEventListener("toggle", event => {

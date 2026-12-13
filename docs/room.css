@@ -201,7 +201,7 @@ h3 { font-size: 15px; font-weight: 620; letter-spacing: -.015em; }
 #room-layout:has(> #video-stage[hidden]) { grid-template-rows: minmax(0,1fr); }
 #video-stage[hidden] + #video-divider { display: none; }
 #room-layout[data-video-size="0"] #video-stage, #room-layout[data-video-size="100"]:has(> #video-stage:not([hidden])) #workspace { visibility: hidden; }
-.media-panes { display: grid; min-width: 0; min-height: 0; grid-template: minmax(0,1fr) / minmax(0,1fr); }
+.media-panes { --video-reaction-size: 28px; --video-inset: 6px; --video-label-width: calc(100% - var(--video-reaction-size) - 3 * var(--video-inset)); display: grid; min-width: 0; min-height: 0; grid-template: minmax(0,1fr) / minmax(0,1fr); }
 .media-panes[data-split] { grid-template-columns: minmax(0,var(--screen-track)) auto minmax(0,var(--people-track)); }
 .media-panes[data-split][data-screen-size="0"] .screen-pane, .media-panes[data-split][data-screen-size="100"] .people-pane { visibility: hidden; }
 .people-pane, .screen-pane { min-width: 0; min-height: 0; overflow: hidden; }
@@ -209,14 +209,14 @@ h3 { font-size: 15px; font-weight: 620; letter-spacing: -.015em; }
 .screen-pane { position: relative; }
 .screen-pane > .video-tile { width: 100%; height: 100%; min-height: 0; aspect-ratio: auto; }
 .screen-picker { max-width: 100%; min-width: 0; padding: 4px; border: 1px solid #ffffff45; border-radius: 5px; background: #141923; color: white; font: 12px system-ui,sans-serif; }
-.screen-pane > .screen-picker { position: absolute; z-index: 1; bottom: 5px; left: 6px; max-width: calc(100% - 12px); }
+.screen-pane > .screen-picker { position: absolute; z-index: 1; bottom: var(--video-inset); left: var(--video-inset); max-width: var(--video-label-width); }
 .screen-pane:has(.screen-picker:not([hidden])) .video-caption { visibility: hidden; }
 #camera-grid { height: 100%; display: grid; min-height: 0; min-width: 0; gap: 3px; justify-content: center; overflow: auto hidden; background: var(--bg); }
 #video-stage .video-tile { height: 100%; width: 100%; min-height: 0; min-width: 0; aspect-ratio: auto; }
 
 .video-tile { padding: 0; position: relative; overflow: hidden; border-radius: 4px; background: #202633; height: clamp(92px,15vh,147px); aspect-ratio: 16/9; flex: none; }
 .video-tile video { width: 100%; height: 100%; object-fit: contain; }
-.video-caption { position: absolute; bottom: 5px; left: 6px; max-width: 94%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: white; background: #121721d9; border-radius: 4px; font: 11px var(--mono); padding: 3px 5px; }
+.video-caption { position: absolute; bottom: var(--video-inset); left: var(--video-inset); max-width: var(--video-label-width); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: white; background: #121721d9; border-radius: 4px; font: 11px var(--mono); padding: 3px 5px; }
 dialog, .entry { color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 25px; }
 dialog { width: min(390px, calc(100% - 28px)); box-shadow: 0 20px 80px #11182633; }
 dialog::backdrop { background: #151b2b75; }
@@ -304,7 +304,7 @@ dialog label, #join-room label { display: block; font-size: 13px; font-weight: 6
 .pin-mark { display: none; }
 .pinned .pin-mark { display: block; position: absolute; left: 5px; top: 5px; width: 22px; height: 22px; padding: 3px; border-radius: 4px; background: #151923db; color: white; }
 .video-face:focus-visible { outline-offset: -3px; }
-.video-tile > .add-reaction { z-index: 1; position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; background: #151923db; color: white; border-color: #ffffff45; }
+.video-tile > .add-reaction { z-index: 1; position: absolute; bottom: var(--video-inset); right: var(--video-inset); width: var(--video-reaction-size); height: var(--video-reaction-size); background: #151923db; color: white; border-color: #ffffff45; }
 .video-tile > .add-reaction { opacity: 0; pointer-events: none; }
 .video-tile:is(:has(:focus-visible),[data-touch-actions]) > .add-reaction { opacity: 1; pointer-events: auto; }
 @media (hover: hover) {
@@ -380,7 +380,7 @@ dialog label, #join-room label { display: block; font-size: 13px; font-weight: 6
 .call-window-actions { display: flex; gap: 4px; position: absolute; z-index: 3; top: max(8px,env(safe-area-inset-top)); right: max(8px,env(safe-area-inset-right)); }
 .call-window-actions .icon-button { width: 36px; height: 36px; color: white; background: #151923db; border-color: #ffffff60; }
 #call-panes { height: 100%; }
-#fullscreen-tools { position: absolute; z-index: 3; bottom: max(10px,env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); display: flex; justify-content: center; align-items: center; flex-wrap: wrap; width: max-content; max-width: calc(100% - 16px); padding: 5px; gap: 5px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: 0 2px 12px #0005; opacity: 0; pointer-events: none; }
+#fullscreen-tools { position: absolute; z-index: 3; bottom: max(40px,env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); display: flex; justify-content: center; align-items: center; flex-wrap: wrap; width: max-content; max-width: calc(100% - 16px); padding: 5px; gap: 5px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: 0 2px 12px #0005; opacity: 0; pointer-events: none; }
 #call-dialog[data-show-controls] #fullscreen-tools, #fullscreen-tools:focus-within { opacity: 1; pointer-events: auto; }
 @media (hover: hover) { #fullscreen-tools:hover { opacity: 1; pointer-events: auto; } }
 #fullscreen-tools #call-controls { flex-wrap: wrap; justify-content: center; }
@@ -388,7 +388,6 @@ dialog label, #join-room label { display: block; font-size: 13px; font-weight: 6
 #fullscreen-tools #call-view, #fullscreen-tools .media-notices:not(:has(button:not([hidden]), :is(p,span):not(:empty))) { display: none; }
 #fullscreen-tools .media-notices { flex-basis: 100%; justify-content: center; }
 #fullscreen-tools:has(.media-notices button:not([hidden]), #media-error:not(:empty)) { opacity: 1; pointer-events: auto; }
-#call-dialog .video-tile > .add-reaction { top: auto; bottom: 6px; }
 .layout-choices { display: flex; gap: 2px; }
 #call-grid { display: grid; gap: 5px; grid-template-columns: repeat(2,minmax(0,1fr)); grid-auto-rows: minmax(0,1fr); height: 100%; overflow: auto; }
 #call-grid[data-count="1"] { grid-template-columns: minmax(0,1fr); }
@@ -400,7 +399,7 @@ dialog label, #join-room label { display: block; font-size: 13px; font-weight: 6
 .video-face { position: relative; color: white; background: #141923; }
 #call-grid .video-tile video { object-fit: contain; }
 .call-avatar { display: inline-grid; place-items: center; border: 1px solid #ffffff28; border-radius: 50%; width: clamp(45px,7vw,96px); aspect-ratio: 1; font: 500 clamp(23px,3vw,42px) system-ui,sans-serif; background: #2b3441; color: #e2e8f0; }
-#call-grid .video-caption { font: 600 12px system-ui,sans-serif; padding: 4px 7px; bottom: 7px; left: 7px; }
+#call-grid .video-caption { font: 600 12px system-ui,sans-serif; padding: 4px 7px; }
 .video-tile.talking::after { content: ""; position: absolute; inset: 0; pointer-events: none; border: 2px solid #56cd97; border-radius: inherit; }
 .video-tile.talking .video-caption::before { content: "● "; color: #56cd97; }
 @media(max-width:760px) {
