@@ -195,10 +195,9 @@ h3 { font-size: 15px; font-weight: 620; letter-spacing: -.015em; }
 .file-limit, .file-note, #no-files, .notice { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .file-limit { margin-top: 3px; }
 .file-toolbar { flex-wrap: wrap; gap: 2px 10px; }
-#file-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 0 10px; max-width: 100%; }
-#file-filters button { display: inline-flex; align-items: center; gap: 5px; padding: 5px 0; color: var(--muted); font-weight: 560; font-size: 13px; border-bottom: 2px solid transparent; }
-#file-filters .icon { display: none; }
-#file-filters .filter-label { white-space: nowrap; }
+#file-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; max-width: 100%; }
+#file-filters button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 30px; min-height: 30px; padding: 3px 5px; color: var(--muted); border-bottom: 2px solid transparent; }
+#file-filters .icon { display: block; width: 16px; height: 16px; }
 #file-filters .count { font-size: 10px; margin: 0; }
 #file-filters button[aria-pressed=true] { color: var(--blue); border-bottom-color: var(--blue); }
 .file-list { overflow-anchor: none; overflow: auto; min-height: 0; list-style: none; padding: 0 9px; }
@@ -458,10 +457,7 @@ dialog label, #join-room label { display: block; font-size: 13px; font-weight: 6
 
 @container files (max-width: 320px) {
   .file-toolbar { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 4px 6px; }
-  #file-filters { gap: 2px; }
-  #file-filters button { flex: 1 1 auto; min-height: 30px; min-width: 0; justify-content: center; padding: 3px; }
-  #file-filters .icon { display: block; width: 16px; height: 16px; }
-  #file-filters .filter-label { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  #file-filters button { flex: 1 1 auto; min-width: 0; padding-inline: 3px; }
   #file-filters .count { overflow-wrap: anywhere; }
   .file-search { width: 100%; max-width: none; margin: 0; }
   .drop-copy { flex-wrap: nowrap; gap: 4px; }
