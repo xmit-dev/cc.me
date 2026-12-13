@@ -105,7 +105,8 @@ In moderated rooms, members have a room-specific ID alongside their roster
 name and in the lobby and member lists. Hover or focus a message author to
 see the ID on messages posted since this feature was introduced. Admins can
 click a participant in the roster to confirm a kick. Nicknames can change
-without changing which membership the kick targets.
+without changing which membership the kick targets. Admins can also delete
+any message using its trash button and the inline confirmation.
 
 In an open room, the name or generated invite fragment is the only access secret. Anyone
 who knows or guesses it can join and read saved chat. The browser derives a
@@ -119,15 +120,15 @@ expiring `TURN_USERNAME` and `TURN_CREDENTIAL` pair.
 
 ### Homepage activity
 
-The homepage shows the last 30 UTC days of site-wide active rooms, accepted
-room events, and new text chat posts. Flower updates the totals in the same
-transaction as the event. A room counts once per active day, including
+The homepage shows 48 hourly and 30 daily buckets for active rooms, room events,
+and text posts. Each active-room chart shows the peak bucket count. Event and
+message charts sum their buckets. Empty buckets count as zero. Flower updates the totals in the same
+transaction as the event. A room counts once per active hour and once per active day, including
 signaling from a tab that is open but quiet. Messages count when posted.
 Edits, deletions, reaction changes, signaling, and history clears also count
 as events. Direct file transfers, media, and typing stay outside these counts.
 The deduplication marker expires at the UTC day boundary. The public
-`GET /rooms/activity` response contains daily totals and collection dates.
-Dates before counting began have no observations.
+`GET /rooms/activity` response contains hourly and daily counts.
 
 ### Encrypted video relay
 

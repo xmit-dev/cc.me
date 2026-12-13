@@ -141,16 +141,27 @@ h3 { font-size: 15px; font-weight: 620; letter-spacing: -.015em; }
   .message-actions .icon-button { width: 32px; height: 32px; }
 }
 .edited-mark { margin-left: .55em; color: var(--muted); font: 11px system-ui, sans-serif; white-space: nowrap; }
-.chat-line:is(.editing, .confirming-delete) { background: var(--soft); padding-block: 9px; }
+.chat-line:is(.editing, .confirming-delete) { background: var(--soft); }
+.chat-line.editing { padding-block: 9px; }
+#chat-log:not([data-moderator]) .moderator-delete { display: none; }
 .chat-line.editing .message-body, .chat-line:is(.editing, .confirming-delete) .message-actions { display: none; }
 .message-editor { grid-column: 1 / -1; min-width: 0; }
 .message-editor textarea { display: block; width: 100%; resize: vertical; min-height: 60px; max-height: 35vh; padding: 7px 9px; border: 1px solid var(--hint); border-radius: 6px; background: var(--surface); font: inherit; }
 .edit-buttons { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; }
 .edit-buttons .button { font: 600 12px system-ui, sans-serif; min-height: 30px; padding: 5px 11px; }
-.delete-prompt, .edit-error { font: 13px/1.45 system-ui, sans-serif; }
-.delete-prompt { display: block; margin-top: 8px; font-weight: 650; }
+.edit-error { font: 13px/1.45 system-ui, sans-serif; }
+.confirming-delete .message-cell { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 0 4px; }
+.confirming-delete .message-body { flex: 1 1 5ch; }
+.confirming-delete .message-editor { max-width: 100%; margin-left: auto; }
+.confirming-delete .message-reactions { order: 1; flex-basis: 100%; }
+.confirming-delete .edit-buttons { margin: 0; gap: 3px; flex-wrap: wrap; }
+.confirming-delete .edit-buttons .button { min-height: 26px; padding: 2px 6px; }
+.confirming-delete .edit-error:empty { display: none; }
+.confirming-delete .message-editor:has(.edit-error:not(:empty)) { flex-basis: 100%; }
+@media (pointer: coarse) { .confirming-delete .edit-buttons .button { min-height: 34px; } }
 .edit-error:not(:empty) { margin-top: 6px; color: var(--danger); }
 .edit-buttons .destructive { color: white; background: #ab3948; border-color: #ab3948; }
+.edit-buttons .destructive:hover:not(:disabled) { background: #92313e; }
 .message-body > * { margin: 0; }
 .message-body > * + * { margin-top: .4em; }
 .message-body :is(h1,h2,h3,h4,h5,h6) { font-size: 1.1em; }

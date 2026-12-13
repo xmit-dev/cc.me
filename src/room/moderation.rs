@@ -215,6 +215,10 @@ fn new_session(
 pub(super) enum Command {
     State,
     Wipe,
+    DeleteMessage {
+        id: u32,
+        revision: u32,
+    },
     Request {
         label: String,
         accepted: Option<Uuid>,
@@ -313,21 +317,23 @@ async fn access(
             .as_ref()
             .map(|p| p.state(session))
             .unwrap_or(json!({"exists":false})),
-        Command::Wipe => {
+        action @ (Command::Wipe | Command::DeleteMessage { .. }) => {
             let prior = prior.as_ref().ok_or_else(denied)?;
             if !policy.as_ref().is_some_and(|p| p.admin(session)) {
                 return Err(denied());
             }
-            let applied: bool = db
-                .mutate(
-                    "room_wipe_moderated",
-                    &json!({
-                        "room": room, "policy_version": prior.version,
-                        "session_key": b.key, "session_version": b.record.version
-                    }),
-                )
-                .await
-                .map_err(unavailable)?;
+            let mut args = json!({
+                "room": room, "policy_version": prior.version,
+                "session_key": b.key, "session_version": b.record.version
+            });
+            let mutation = if let Command::DeleteMessage { id, revision } = action {
+                args["id"] = json!(id);
+                args["revision"] = json!(revision);
+                "room_delete_moderated"
+            } else {
+                "room_wipe_moderated"
+            };
+            let applied: bool = db.mutate(mutation, &args).await.map_err(unavailable)?;
             if !applied {
                 return Err(conflict());
             }
@@ -890,7 +896,34 @@ mod tests {
         );
         let history_args = json!({"room":chat,"before":null});
         let history = || db.query::<History>("room_history", &history_args);
-        assert_eq!(history().await.unwrap().messages.len(), 1);
+        let first = history().await.unwrap().messages[0].index.unwrap();
+        db.mutate::<()>(
+            "room_write",
+            &json!({"room":chat,"kind":"message","data":"second ciphertext"}),
+        )
+        .await
+        .unwrap();
+        let delete = |revision| Command::DeleteMessage {
+            id: first,
+            revision,
+        };
+        assert_eq!(
+            call(&bc, delete(0)).await.unwrap_err().0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            call(&ac, delete(1)).await.unwrap_err().0,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(history().await.unwrap().messages.len(), 2);
+        call(&ac, delete(0)).await.unwrap();
+        let remaining = history().await.unwrap().messages;
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].data, "second ciphertext");
+        assert_eq!(
+            call(&ac, delete(0)).await.unwrap_err().0,
+            StatusCode::CONFLICT
+        );
         call(&ac, Command::Wipe).await.unwrap();
         assert!(history().await.unwrap().messages.is_empty());
 

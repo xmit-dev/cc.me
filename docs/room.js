@@ -151,6 +151,7 @@ async function openRoom() {
     function mount() {
       if (opening !== generation || room) return;
       const files = new Map();
+      const membership = access;
       const chat = new RoomChat(roomId, chatKey, {
         path: moderated ? `/rooms/access/${roomId}/socket` : undefined,
         changed: renderChat,
@@ -159,6 +160,7 @@ async function openRoom() {
         ice: servers => rtc.setIceServers(servers),
         signal: (data, member) => rtc.receive(data, member),
         memberCode: id => access?.memberCode(id),
+        deleteMessage: moderated ? (id, revision) => membership.post("delete_message", {id, revision}) : null,
         messages: async (records, mode) => {
           const log = $("chat-log");
           await chat.render(records, log, mode, () => room?.chat === chat);
@@ -177,6 +179,7 @@ async function openRoom() {
         },
       });
       const rtc = new RoomConnections(signalKey, files, data => chat.signal(data), renderRtc);
+      chat.setModerator(access?.state?.admin);
       rtc.videoBroker = new VideoBroker(rtc, preview => chat.mutate({ type: "video_ticket", preview }, "Video unavailable."), videoKey);
       rtc.nickname = $("chat-nickname").value.trim() || "Guest";
       room = { rtc, chat, followChat: true, media: new RoomMedia(rtc, access), transfers: new Transfers(rtc, roomId) };
@@ -224,6 +227,7 @@ async function openRoom() {
         if (titles.closed) return;
         titles.setEditable(Boolean(state.admin && state.admitted));
         updateWipeButton();
+        room?.chat.setModerator(state.admin);
         room?.media.render();
         await titles.receive(state.title ?? null);
       });

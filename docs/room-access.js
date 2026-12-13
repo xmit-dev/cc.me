@@ -213,6 +213,7 @@ export class RoomAccess {
     }
   }
   joinEnabled() {
+    for (const button of document.querySelectorAll("#waiting-list button,#member-list button")) button.disabled = Boolean(this.acting);
     $("join-lobby").disabled = this.acting || !this.state || (Boolean(this.state.code) && !$("accept-code").checked) || !$("lobby-name").value.trim();
   }
   memberCode(id) {
@@ -249,7 +250,7 @@ export class RoomAccess {
       li.append(role);
       const action = (label, value) => {
         const button = document.createElement("button");
-        button.type = "button"; button.className="button"; button.textContent = label;
+        button.type = "button"; button.className="button"; button.textContent = label; button.disabled = Boolean(this.acting);
         button.onclick = label === "Kick" ? () => this.kick(person.id, person.name)
           : () => this.run(() => this.post("decide", {action:value,person:person.id,revision:this.state.revision}));
         li.append(button);

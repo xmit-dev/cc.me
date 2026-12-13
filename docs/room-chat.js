@@ -246,7 +246,14 @@ export class RoomChat {
     if (this.ready && this.socket?.readyState === WebSocket.OPEN) this.socket.send('{"type":"wipe"}');
   }
 
+  setModerator(admin) {
+    this.moderator = Boolean(admin);
+    document.getElementById("chat-log").toggleAttribute("data-moderator", this.moderator);
+    if (!this.moderator && this.editor?.moderation) this.editor.close();
+  }
+
   openEditor(row, trigger, record, message, proof, deleting) {
+    if (!proof && !(deleting && this.moderator)) return;
     this.editor?.close();
     const form = document.getElementById("message-editor-template").content.firstElementChild.cloneNode(true);
     const input = form.querySelector("textarea");
@@ -254,7 +261,7 @@ export class RoomChat {
     const cancel = form.querySelector(".cancel-edit");
     const error = form.querySelector(".edit-error");
     const editor = {
-      form, row, trigger, pending: false, stale: false,
+      form, row, trigger, moderation: !proof, pending: false, stale: false,
       close: (focus = false) => {
         form.remove();
         editor.row.classList.remove("editing", "confirming-delete");
@@ -268,9 +275,11 @@ export class RoomChat {
     input.value = message[1];
     input.hidden = input.disabled = deleting;
     if (deleting) {
-      form.querySelector(".delete-prompt").hidden = false;
+      form.setAttribute("aria-label", "Confirm message deletion");
       submit.textContent = "Delete";
-      submit.classList.add("destructive");
+      submit.classList.replace("primary", "destructive");
+      // A second click at the trash icon's position should cancel.
+      cancel.parentElement.append(cancel);
       cancel.focus();
     } else {
       input.focus();
@@ -297,8 +306,12 @@ export class RoomChat {
       input.readOnly = cancel.disabled = true;
       update();
       try {
-        const data = deleting ? null : await this.seal([message[0], input.value, message[2]]);
-        await this.mutate({ type: "revise", id: record.index, revision: record.revision, proof, data }, "This message has changed or was deleted.");
+        if (editor.moderation) {
+          await this.events.deleteMessage(record.index, record.revision);
+        } else {
+          const data = deleting ? null : await this.seal([message[0], input.value, message[2]]);
+          await this.mutate({ type: "revise", id: record.index, revision: record.revision, proof, data }, "This message has changed or was deleted.");
+        }
         if (form.isConnected) editor.close(form.contains(document.activeElement));
       } catch (err) {
         error.textContent = err.message;
@@ -377,8 +390,10 @@ export class RoomChat {
     if (Number.isInteger(record.index)) {
       const actions = document.getElementById("message-actions-template").content.firstElementChild.cloneNode(true);
       for (const button of actions.querySelectorAll("button")) {
-        if (proof) button.onclick = () => this.openEditor(row, button, record, message, proof, button.classList.contains("delete-message"));
-        else button.remove();
+        const deleting = button.classList.contains("delete-message");
+        if (!proof && !(deleting && this.events.deleteMessage)) { button.remove(); continue; }
+        if (!proof) button.classList.add("moderator-delete");
+        button.onclick = () => this.openEditor(row, button, record, message, proof, deleting);
       }
       actions.prepend(reactionButton("React to message", emoji => this.react(row, emoji)));
       const reactions = document.createElement("div");
@@ -430,7 +445,7 @@ export class RoomChat {
           if (focused) document.getElementById("chat-message").focus();
         } else {
           previous.replaceWith(row);
-          if (editor?.row === previous && !editor.pending && proof) {
+          if (editor?.row === previous && !editor.pending && (proof || (editor.moderation && this.moderator))) {
             // Keep a draft open if a different tab edited the same message.
             row.classList.add(...Array.from(previous.classList).filter(name => name === "editing" || name === "confirming-delete"));
             editor.row = row;
@@ -438,7 +453,7 @@ export class RoomChat {
             row.querySelector(".message-cell").append(editor.form);
             editor.stale = true;
             editor.form.querySelector('[type="submit"]').disabled = true;
-            editor.form.querySelector(".edit-error").textContent = "This message was edited in another tab. Copy your draft before cancelling.";
+            editor.form.querySelector(".edit-error").textContent = previous.classList.contains("confirming-delete") ? "Message changed. Cancel and review it before deleting." : "This message was edited in another tab. Copy your draft before cancelling.";
             if (focused) editor.form.querySelector(editor.form.querySelector("textarea").disabled ? ".cancel-edit" : "textarea").focus();
           } else {
             if (editor?.row === previous) editor.close();

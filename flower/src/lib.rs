@@ -74,8 +74,9 @@ mod storage {
         if hex_decode(&token_hash)?.len() != 32 {
             return Err(fail("invalid_token_hash", "Expected a hex SHA-256 digest"));
         }
-        let today = utc_day(ctx.clock()?);
-        start_room_activity(ctx, today)?;
+        // Discard obsolete collection-start metadata when configuring an existing database.
+        Settings::delete(ctx, &"room-activity-start-day".to_owned())?;
+        Settings::delete(ctx, &"room-activity-start-hour".to_owned())?;
         Settings::set(ctx, &"service-token".to_owned(), &token_hash)
     }
 
@@ -144,6 +145,8 @@ mod storage {
         #[flower(default)]
         activity_day: Option<u32>,
         #[flower(default)]
+        activity_hour: Option<u32>,
+        #[flower(default)]
         title: Option<String>,
     }
 
@@ -211,7 +214,8 @@ mod storage {
 
     const ACTIVITY_DAYS: u32 = 30;
     const DAY_MS: u64 = 86_400_000;
-    const ACTIVITY_START: &str = "room-activity-start-day";
+    const HOUR_MS: u64 = 3_600_000;
+    const ACTIVITY_HOURS: u32 = 48;
 
     #[derive(Default, FlowerType)]
     pub struct ActivityDay {
@@ -221,53 +225,66 @@ mod storage {
         pub events: u64,
     }
 
+    #[derive(Default, FlowerType)]
+    pub struct ActivityHour {
+        pub hour: u32,
+        pub active_rooms: u64,
+        pub messages: u64,
+        pub events: u64,
+    }
+
     #[derive(FlowerType)]
     pub struct ActivityWindow {
+        pub hour: u32,
+        pub hours: Vec<ActivityHour>,
         pub today: u32,
-        pub since: Option<u32>,
         pub days: Vec<ActivityDay>,
     }
 
-    // A bounded ring contains site-wide totals only. Empty, observed days are
-    // returned as zero. Dates before collection began are omitted.
+    // Bounded rings contain site-wide totals. Empty buckets read as zero.
     #[collection(name = "room_activity_days", key = u32, value = ActivityDay)]
     pub struct ActivityDays;
+
+    #[collection(name = "room_activity_hours", key = u32, value = ActivityHour)]
+    pub struct ActivityHours;
 
     fn utc_day(milliseconds: f64) -> u32 {
         (milliseconds as u64 / DAY_MS) as u32
     }
 
-    fn start_room_activity(ctx: &mut MutationCtx<'_, '_>, day: u32) -> Result<()> {
-        let key = ACTIVITY_START.to_owned();
-        if Settings::get(ctx, &key)?.is_none() {
-            Settings::set(ctx, &key, &day.to_string())?;
-        }
-        Ok(())
-    }
-
     #[query(http)]
     pub fn room_activity(ctx: &mut QueryCtx<'_, '_>) -> Result<ActivityWindow> {
-        let today = utc_day(ctx.clock()?);
-        let since = Settings::get(ctx, &ACTIVITY_START.to_owned())?
-            .map(|value| {
-                value
-                    .parse::<u32>()
-                    .map_err(|_| fail("invalid_day", "Invalid collection start"))
-            })
-            .transpose()?;
-        let mut days = Vec::new();
-        if let Some(since) = since {
-            for day in since.max(today.saturating_sub(ACTIVITY_DAYS - 1))..=today {
-                let counts = ActivityDays::get(ctx, &(day % ACTIVITY_DAYS))?
-                    .filter(|counts| counts.day == day)
+        let now = ctx.clock()?;
+        let today = utc_day(now);
+        let hour = (now as u64 / HOUR_MS) as u32;
+        let mut days = Vec::with_capacity(ACTIVITY_DAYS as usize);
+        for day in today.saturating_sub(ACTIVITY_DAYS - 1)..=today {
+            days.push(
+                ActivityDays::get(ctx, &(day % ACTIVITY_DAYS))?
+                    .filter(|row| row.day == day)
                     .unwrap_or(ActivityDay {
                         day,
                         ..Default::default()
-                    });
-                days.push(counts);
-            }
+                    }),
+            );
         }
-        Ok(ActivityWindow { today, since, days })
+        let mut hours = Vec::with_capacity(ACTIVITY_HOURS as usize);
+        for h in hour.saturating_sub(ACTIVITY_HOURS - 1)..=hour {
+            hours.push(
+                ActivityHours::get(ctx, &(h % ACTIVITY_HOURS))?
+                    .filter(|row| row.hour == h)
+                    .unwrap_or(ActivityHour {
+                        hour: h,
+                        ..Default::default()
+                    }),
+            );
+        }
+        Ok(ActivityWindow {
+            today,
+            days,
+            hour,
+            hours,
+        })
     }
 
     fn count_room_event(
@@ -276,18 +293,30 @@ mod storage {
         meta: &mut Room,
         posted: bool,
     ) -> Result<()> {
-        let day = utc_day(ctx.clock()?);
+        let now = ctx.clock()?;
+        let day = utc_day(now);
+        let hour = (now as u64 / HOUR_MS) as u32;
+        let hour_slot = hour % ACTIVITY_HOURS;
+        let mut hourly = ActivityHours::get(ctx, &hour_slot)?
+            .filter(|row| row.hour == hour)
+            .unwrap_or(ActivityHour {
+                hour,
+                ..Default::default()
+            });
+        if meta.activity_hour != Some(hour) {
+            hourly.active_rooms += 1;
+            meta.activity_hour = Some(hour);
+        }
+        hourly.events += 1;
+        hourly.messages += u64::from(posted);
+        ActivityHours::set(ctx, &hour_slot, &hourly)?;
         let slot = day % ACTIVITY_DAYS;
-        let mut counts = match ActivityDays::get(ctx, &slot)? {
-            Some(counts) if counts.day == day => counts,
-            _ => {
-                start_room_activity(ctx, day)?;
-                ActivityDay {
-                    day,
-                    ..Default::default()
-                }
-            }
-        };
+        let mut counts = ActivityDays::get(ctx, &slot)?
+            .filter(|row| row.day == day)
+            .unwrap_or(ActivityDay {
+                day,
+                ..Default::default()
+            });
         if meta.activity_day != Some(day) {
             counts.active_rooms += 1;
             meta.activity_day = Some(day);
@@ -314,6 +343,7 @@ mod storage {
             && meta.activity_day == Some(day)
         {
             meta.activity_day = None;
+            meta.activity_hour = None;
             Rooms::set(ctx, &room, &meta)?;
         }
         Ok(())
@@ -414,18 +444,43 @@ mod storage {
         session_key: String,
         session_version: String,
     ) -> Result<bool> {
-        let now = ctx.clock()?;
-        if !session_key.starts_with(&format!("room-session:{room}:"))
-            || !Records::get(ctx, &format!("room-policy:{room}"))?
-                .is_some_and(|p| p.version == policy_version)
-            || !Records::get(ctx, &session_key)?.is_some_and(|s| {
-                s.version == session_version && s.expires.is_some_and(|expiry| expiry > now)
-            })
-        {
+        if !current_admin_session(ctx, &room, &policy_version, &session_key, &session_version)? {
             return Ok(false);
         }
         write_room(ctx, format!("mod/{room}"), "wipe", None, None, None)?;
         Ok(true)
+    }
+
+    fn current_admin_session(
+        ctx: &mut MutationCtx<'_, '_>,
+        room: &str,
+        policy_version: &str,
+        session_key: &str,
+        session_version: &str,
+    ) -> Result<bool> {
+        let now = ctx.clock()?;
+        Ok(session_key.starts_with(&format!("room-session:{room}:"))
+            && Records::get(ctx, &format!("room-policy:{room}"))?
+                .is_some_and(|p| p.version == policy_version)
+            && Records::get(ctx, &session_key.to_owned())?.is_some_and(|s| {
+                s.version == session_version && s.expires.is_some_and(|expiry| expiry > now)
+            }))
+    }
+
+    #[mutation(http)]
+    pub fn room_delete_moderated(
+        ctx: &mut MutationCtx<'_, '_>,
+        room: String,
+        policy_version: String,
+        session_key: String,
+        session_version: String,
+        id: u32,
+        revision: u32,
+    ) -> Result<bool> {
+        if !current_admin_session(ctx, &room, &policy_version, &session_key, &session_version)? {
+            return Ok(false);
+        }
+        revise_message(ctx, format!("mod/{room}"), id, revision, None, None)
     }
 
     #[mutation(http)]
@@ -550,6 +605,17 @@ mod storage {
         owner: String,
         data: Option<String>,
     ) -> Result<bool> {
+        revise_message(ctx, room, id, revision, Some(&owner), data)
+    }
+
+    fn revise_message(
+        ctx: &mut MutationCtx<'_, '_>,
+        room: String,
+        id: u32,
+        revision: u32,
+        owner: Option<&str>,
+        data: Option<String>,
+    ) -> Result<bool> {
         let meta = Rooms::get(ctx, &room)?.unwrap_or_default();
         if id < meta.first || id >= meta.next {
             return Ok(false);
@@ -558,7 +624,9 @@ mod storage {
         let Some(mut message) = ChatMessages::get(ctx, &key)? else {
             return Ok(false);
         };
-        if message.revision != revision || message.owner.as_deref() != Some(&owner) {
+        if message.revision != revision
+            || owner.is_some_and(|author| message.owner.as_deref() != Some(author))
+        {
             return Ok(false);
         }
         if let Some(data) = data {

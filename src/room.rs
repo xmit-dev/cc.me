@@ -247,9 +247,18 @@ struct ActivityDay {
 }
 
 #[derive(Deserialize, Serialize)]
+struct ActivityHour {
+    hour: u32,
+    active_rooms: u64,
+    messages: u64,
+    events: u64,
+}
+
+#[derive(Deserialize, Serialize)]
 struct ActivityWindow {
+    hour: u32,
+    hours: Vec<ActivityHour>,
     today: u32,
-    since: Option<u32>,
     days: Vec<ActivityDay>,
 }
 
