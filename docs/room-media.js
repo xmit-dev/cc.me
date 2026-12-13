@@ -409,7 +409,7 @@ export class RoomMedia {
     const people = [{ id: "local", nickname: rtc.nickname, voice: rtc.inCall, muted: !rtc.stream?.getAudioTracks()[0]?.enabled, speaking: rtc.speaking }, ...others];
     const speakers = people.filter(person => person.voice && !person.muted && person.speaking);
     const count = people.filter(person => person.voice).length;
-    const summary = rtc.inCall && !rtc.id ? "Reconnecting call…" : speakers.length ? speakers.map(person => person.nickname || "Guest").join(", ") + " speaking" : count ? `${count} in call` : "No one in call";
+    const summary = rtc.inCall && !rtc.id ? "Reconnecting call…" : speakers.length ? speakers.map(person => person.nickname || "Guest").join(", ") + " speaking" : count ? `${count} in call` : "";
     $("voice-status").textContent = summary;
     $("voice-status").title = summary;
     $("voice-status").classList.toggle("talking", Boolean(speakers.length));

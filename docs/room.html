@@ -45,13 +45,20 @@
     </svg>
     <header class="topbar">
       <div class="wrap topbar-inner">
-        <div class="brand-path"><a class="brand" href="/" aria-label="cc.me home">cc.me</a><span class="slash" aria-hidden="true">/</span><a class="rooms-home" href="/rooms"><svg class="icon" aria-hidden="true"><use href="#i-rooms"/></svg>Rooms</a></div>
+        <div class="room-heading">
+          <div class="brand-path"><a class="brand" href="/" aria-label="cc.me home">cc.me</a><span class="slash" aria-hidden="true">/</span><a class="rooms-home" href="/rooms"><svg class="icon" aria-hidden="true"><use href="#i-rooms"/></svg>Rooms</a></div>
+          <h1 class="channel-title"><span id="channel-hash" class="channel-hash" aria-hidden="true">#</span><span id="room-title" dir="auto">Room</span><button type="button" class="icon-button" id="edit-title" aria-label="Edit room title" title="Edit room title" aria-haspopup="dialog" hidden><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></button></h1>
+        </div>
         <div id="room-toolbar" hidden>
-          <div class="channel-context">
-            <h1 class="channel-title"><span id="channel-hash" class="channel-hash" aria-hidden="true">#</span><span id="room-title" dir="auto">Room</span><button type="button" class="icon-button" id="edit-title" aria-label="Edit room title" title="Edit room title" aria-haspopup="dialog" hidden><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></button></h1>
-            <span id="voice-status"></span>
+          <div class="room-meta">
+            <span class="presence"><span id="presence-dot" aria-hidden="true"></span><span id="room-status" role="status">Connecting…</span></span>
+            <button type="button" id="reconnect-room" class="text-action" hidden>Reconnect</button>
+            <button type="button" id="privacy-trigger" aria-label="Room privacy" popovertarget="privacy-details" title="Room privacy"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg></button>
+            <button type="button" class="text-action" id="manage-room" hidden>Room access</button>
+            <aside id="privacy-details" popover="auto" aria-labelledby="privacy-title"><h2 id="privacy-title">Room privacy</h2><p id="room-privacy"></p></aside>
           </div>
-          <button type="button" class="button primary" id="invite-room"><svg class="icon" aria-hidden="true"><use href="#i-invite"/></svg>Invite people</button>
+          <span id="voice-status"></span>
+          <button type="button" class="button primary" id="invite-room" aria-label="Invite people" title="Invite people"><svg class="icon" aria-hidden="true"><use href="#i-invite"/></svg><span class="invite-label">Invite<span class="invite-detail"> people</span></span></button>
           <div class="call" id="call" role="group" aria-label="Voice and video">
             <button type="button" class="call-button" id="join-voice"><svg class="icon" aria-hidden="true"><use href="#i-headphones"/></svg>Join call</button>
             <div id="call-controls" hidden>
@@ -71,13 +78,6 @@
               <button type="button" class="call-button" id="call-view" title="Call view" aria-label="Call view" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-gallery"/></svg></button>
               <button type="button" class="call-button hangup" id="leave-voice" aria-label="Leave call" title="Leave call"><svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg></button>
             </div>
-          </div>
-          <div class="room-meta">
-            <span class="presence"><span id="presence-dot" aria-hidden="true"></span><span id="room-status" role="status">Connecting…</span></span>
-            <button type="button" id="reconnect-room" class="text-action" hidden>Reconnect</button>
-            <button type="button" class="secure" id="privacy-trigger" popovertarget="privacy-details" title="Room privacy"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>End-to-end encrypted</button>
-            <button type="button" class="text-action" id="manage-room" hidden>Room access</button>
-            <aside id="privacy-details" popover="auto" aria-labelledby="privacy-title"><h2 id="privacy-title">Room privacy</h2><p id="room-privacy"></p></aside>
           </div>
         </div>
       </div>
