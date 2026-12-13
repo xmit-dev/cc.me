@@ -1,5 +1,8 @@
 import { emojiValue, reactionButton } from "./reactions.js";
 
+import { DirectCameraPreview } from "./camera-preview.js";
+import { splitter } from "./workspace.js";
+
 const $ = id => document.getElementById(id);
 const qualityOptions = { 360: [640, 360], 720: [1280, 720], 1080: [1920, 1080] };
 function videoConstraints(quality) {
@@ -17,9 +20,60 @@ function icon(name) {
   return svg;
 }
 
+function mediaPanes(id) {
+  const root = $(id);
+  const screen = root.querySelector(".screen-pane");
+  const people = root.querySelector(".people-pane");
+  const divider = root.querySelector(".screen-divider");
+  const narrow = matchMedia("(max-width: 760px)");
+  const split = splitter(divider, root, 65, () => "cc.me screen split " + id + (narrow.matches ? " stacked" : " wide"), size => {
+    root.style.setProperty("--screen-track", size + "fr");
+    root.style.setProperty("--people-track", (100 - size) + "fr");
+    root.dataset.screenSize = size;
+    const collapsed = size === 0 ? "Screen" : size === 100 ? "People" : "";
+    divider.textContent = collapsed;
+    divider.setAttribute("aria-valuetext", collapsed ? collapsed + " collapsed" : "Shared screen " + size + "%");
+  });
+  function restore() {
+    divider.setAttribute("aria-orientation", narrow.matches ? "horizontal" : "vertical");
+    split.restore();
+  }
+  narrow.addEventListener("change", restore);
+  restore();
+  return { root, screen, people, divider, grid: people.firstElementChild, picker: screen.querySelector("select") };
+}
+
+// Touch has no hover. A first tap reveals the tile controls, a second opens it.
+document.addEventListener("click", event => {
+  const previous = document.querySelector("[data-touch-actions]");
+  const tile = event.target.closest?.(".video-tile, .focused-feed");
+  if (previous !== tile) previous?.removeAttribute("data-touch-actions");
+  if (!tile || previous === tile || event.detail === 0 || event.target.closest(".add-reaction") ||
+      !(event.pointerType === "touch" || matchMedia("(hover: none)").matches)) return;
+  tile.setAttribute("data-touch-actions", "");
+  event.preventDefault(); event.stopPropagation();
+}, true);
+
+const stageView = mediaPanes("video-stage");
+const callView = mediaPanes("call-panes");
+
+// Keep the native picker and its keyboard selection intact across speaking updates.
+function syncScreenPicker(picker, screens, selected) {
+  picker.hidden = screens.size < 2;
+  const entries = Array.from(screens, ([id, feed]) => {
+    const duplicate = Array.from(screens.values()).some(other => other !== feed && other.name === feed.name);
+    return [id, duplicate ? feed.label + " · " + id.slice(-4) : feed.label];
+  });
+  if (picker.options.length !== entries.length || entries.some(([id, label], i) => {
+    const option = picker.options[i];
+    return option.value !== id || option.text !== label;
+  })) picker.replaceChildren(...entries.map(([id, label]) => new Option(label, id)));
+  if (selected && picker.value !== selected) picker.value = selected;
+}
+
 // Size the actual feeds when the stage grows. Prefer larger 16:9 tiles,
 // keeping a short strip horizontally scrollable when many cameras are on.
-const stage = $("video-stage");
+const stage = stageView.grid;
 function arrangeFeeds() {
   const count = stage.childElementCount, width = stage.clientWidth, height = stage.clientHeight;
   if (!count || !width || !height) return;
@@ -55,6 +109,7 @@ export class RoomMedia {
 
   constructor(rtc) {
     this.rtc = rtc;
+    this.directPreview = new DirectCameraPreview(rtc);
     this.quality = "720";
     try {
       const saved = localStorage.getItem("cc.me camera quality");
@@ -72,8 +127,11 @@ export class RoomMedia {
       dialog.onpointerdown = event => { backdropDown = outside(event); };
       dialog.onclick = event => { if (backdropDown && outside(event)) dialog.close(); backdropDown = false; };
     }
+    for (const picker of [stageView.picker, callView.picker, $("focus-screen-picker")]) {
+      picker.onchange = () => { this.selectedScreen = picker.value; this.render(); };
+    }
     $("call-view").onclick = () => { $("call-dialog").showModal(); this.render(); };
-    $("call-dialog").onclose = () => this.syncTiles(this.gallery, $("call-grid"), new Map());
+    $("call-dialog").onclose = () => this.syncTiles(this.gallery, callView, new Map(), new Map());
     $("close-call-view").onclick = () => $("call-dialog").close();
     for (const layout of ["speaker", "gallery"]) $(layout + "-layout").onclick = () => { this.layout = layout; this.render(); };
     $("share-screen").onclick = () => this.shareDisplay();
@@ -182,7 +240,7 @@ export class RoomMedia {
   }
 
   sendReaction(id, emoji) {
-    if (!this.rtc.inCall || !this.video.has(id) || performance.now() < (this.nextReaction || 0)) return;
+    if (!this.rtc.inCall || (!this.video.has(id) && !this.gallery.has(id)) || performance.now() < (this.nextReaction || 0)) return;
     this.nextReaction = performance.now() + 250;
     const target = id.replace(/local$/, this.rtc.id);
     const frame = JSON.stringify({ videoReaction: { target, emoji } });
@@ -194,11 +252,9 @@ export class RoomMedia {
 
   showReaction(target, value, nickname) {
     const id = target.endsWith(this.rtc.id) ? target.slice(0, -this.rtc.id.length) + "local" : target;
-    const tile = this.video.get(id);
     const emoji = emojiValue(value);
-    if (!this.rtc.inCall || !tile || !emoji) return;
-    const overlays = [tile.querySelector(".video-reactions")];
-    if (this.gallery.has(id)) overlays.push(this.gallery.get(id).querySelector(".video-reactions"));
+    if (!this.rtc.inCall || !emoji) return;
+    const overlays = [this.video.get(id), this.gallery.get(id)].filter(Boolean).map(tile => tile.querySelector(".video-reactions"));
     if (this.focused === id) overlays.push($("focus-reactions"));
     for (const overlay of overlays) {
       const badge = document.createElement("span");
@@ -206,9 +262,12 @@ export class RoomMedia {
       glyph.textContent = emoji;
       badge.append(glyph, document.createTextNode(nickname));
       badge.title = `${nickname} reacted ${emoji}`;
-      if (overlay.children.length >= 3) overlay.firstElementChild.remove();
+      if (overlay.children.length >= 24) continue;
+      const lane = Number(overlay.dataset.lane || 0);
+      overlay.dataset.lane = (lane + 1) % 3;
+      badge.style.setProperty("--reaction-start", [5, 38, 19][lane] + "%");
       overlay.append(badge);
-      setTimeout(() => badge.remove(), 3000);
+      setTimeout(() => badge.remove(), 4000);
     }
   }
 
@@ -268,6 +327,7 @@ export class RoomMedia {
     this.generation++;
     this.pending.clear();
     this.rtc.inCall = false;
+    this.directPreview.close();
     this.rtc.broker?.leave();
     clearTimeout(this.speakerTimer);
     this.lead = null;
@@ -359,32 +419,46 @@ export class RoomMedia {
     $("share-screen").disabled = this.pending.has("display") || Boolean(waiting && !rtc.display);
     pressed("share-screen", Boolean(rtc.display), rtc.display ? "Stop sharing screen" : "Share screen");
 
-    const feeds = new Map(), participants = new Map();
+    this.directPreview.setTrack(!broker && rtc.inCall ? rtc.camera?.getVideoTracks()[0] ?? null : null);
+    const selfCamera = broker ? broker.previewStream : this.directPreview.stream;
+    const previewFailed = broker ? broker.call?.preview?.failed : this.directPreview.failed;
+    $("preview-status").textContent = rtc.camera && !selfCamera ? previewFailed
+      ? "Camera preview unavailable. Toggle your camera to retry." : "Connecting camera preview…" : "";
+    const cameras = new Map(), participants = new Map(), screens = new Map();
     for (const p of people.filter(p => p.voice && rtc.inCall)) {
       const local = p.id === "local";
       const name = (p.nickname || "Guest") + (local ? " (you)" : "");
-      const camera = local ? rtc.camera : rtc.receiveVideo && p.video &&
+      const camera = local ? rtc.camera && selfCamera : rtc.receiveVideo && p.video &&
         (broker ? broker.streams.get(p.brokerId + "/camera") : p.remoteVideo);
       const display = local ? rtc.display : rtc.receiveVideo && p.display &&
         (broker ? broker.streams.get(p.brokerId + "/screen_share") : p.remoteDisplay);
       const talking = Boolean(p.speaking && !p.muted);
       const face = { name, label: name, stream: camera || null, talking };
       participants.set(p.id, face);
-      if (camera) feeds.set(p.id, face);
+      if (camera) cameras.set(p.id, face);
       if (display) {
         const screen = { name, label: name + " · Screen", stream: display, screen: true, talking: false };
-        participants.set("screen/" + p.id, screen); feeds.set("screen/" + p.id, screen);
+        screens.set("screen/" + p.id, screen);
       }
     }
-    this.syncTiles(this.video, $("video-stage"), feeds);
-    $("video-stage").hidden = !feeds.size;
+    if (!screens.has(this.selectedScreen)) this.selectedScreen = screens.keys().next().value;
+    this.syncTiles(this.video, stageView, cameras, screens);
+    stageView.root.hidden = !cameras.size && !screens.size;
     if (this.focused) {
-      const feed = feeds.get(this.focused);
+      const isScreen = this.focused.startsWith("screen/");
+      if (isScreen && this.selectedScreen && this.focused !== this.selectedScreen) {
+        this.focused = this.selectedScreen;
+        $("focus-reactions").replaceChildren();
+      }
+      const feed = screens.get(this.focused) || cameras.get(this.focused);
+      const picker = $("focus-screen-picker");
+      if (isScreen) syncScreenPicker(picker, screens, this.selectedScreen);
+      else picker.hidden = true;
       if (!feed) $("video-dialog").close();
       else {
         const video = $("focus-video");
         if (video.srcObject !== feed.stream) video.srcObject = feed.stream;
-        $("video-title").textContent = feed.label;
+        $("video-title").textContent = isScreen && !picker.hidden ? "Shared screen" : feed.label;
       }
     }
     if (!$("call-dialog").open) return;
@@ -393,11 +467,11 @@ export class RoomMedia {
     grid.style.setProperty("--call-rows", Math.max(1, participants.size - 1));
     grid.dataset.count = Math.min(participants.size, 5);
     for (const layout of ["gallery", "speaker"]) $(layout + "-layout").setAttribute("aria-pressed", String(layout === this.layout));
-    this.syncTiles(this.gallery, grid, participants);
+    this.syncTiles(this.gallery, callView, participants, screens);
     // Keep the last speaker through silence. In a tie, keep the current speaker.
     const talking = [...participants.keys()].filter(id => participants.get(id).talking);
     const next = talking.includes(this.lead) ? this.lead : talking.find(id => id !== "local") || talking[0];
-    const fallback = [...participants.keys()].find(id => id !== "local" && !id.startsWith("screen/")) || "local";
+    const fallback = [...participants.keys()].find(id => id !== "local") || "local";
     const now = performance.now();
     if (!participants.has(this.lead)) { this.lead = next || fallback; this.switched = now; }
     else if (next && next !== this.lead) {
@@ -408,7 +482,14 @@ export class RoomMedia {
     for (const [id, tile] of this.gallery) tile.classList.toggle("lead", id === this.lead);
   }
 
-  syncTiles(tiles, parent, feeds) {
+  syncTiles(tiles, view, people, screens) {
+    const feeds = new Map(people);
+    if (screens.has(this.selectedScreen)) feeds.set(this.selectedScreen, screens.get(this.selectedScreen));
+    view.people.hidden = !people.size;
+    view.screen.hidden = !screens.size;
+    view.divider.hidden = !screens.size || !people.size;
+    view.root.toggleAttribute("data-split", !view.divider.hidden);
+    syncScreenPicker(view.picker, screens, this.selectedScreen);
     for (const [id, tile] of tiles) {
       if (feeds.has(id)) continue;
       tile.querySelector("video").srcObject = null;
@@ -427,9 +508,10 @@ export class RoomMedia {
           $("focus-video").srcObject = video.srcObject;
           $("video-title").textContent = tile.querySelector(".video-caption").textContent;
           $("video-dialog").showModal();
+          this.render();
         };
         tile.append(reactionButton("React to video", emoji => this.sendReaction(id, emoji)));
-        parent.append(tile); tiles.set(id, tile);
+        (feed.screen ? view.screen : view.grid).append(tile); tiles.set(id, tile);
       }
       const player = tile.querySelector("video");
       player.muted = true;
@@ -446,7 +528,7 @@ export class RoomMedia {
       enlarge.setAttribute("aria-label", feed.stream ? "Enlarge " + feed.label + " video" : feed.name);
       player.setAttribute("aria-label", feed.label + (feed.screen ? "" : " camera"));
       const react = tile.querySelector(".add-reaction");
-      react.hidden = !feed.stream;
+      react.hidden = !feed.stream && id !== "local";
       react.title = "React to " + feed.label + " video";
       react.setAttribute("aria-label", react.title);
     }

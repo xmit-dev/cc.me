@@ -1,4 +1,21 @@
 // One encrypted RTP publication per source. Chat, audio and file transfers use the peer mesh.
+async function encryptedRelay(sdk, key, session) {
+  const provider = new sdk.ExternalE2EEKeyProvider();
+  await provider.setKey(key.buffer);
+  const worker = session.worker = new Worker(new URL("./livekit/worker.js", import.meta.url));
+  return session.relay = new sdk.Room({
+    encryption: { keyProvider: provider, worker },
+    publishDefaults: { videoCodec: "vp8", simulcast: false, backupCodec: false },
+    disconnectOnPageLeave: false,
+  });
+}
+
+function disconnect(session) {
+  if (!session) return;
+  if (session.relay) session.relay.disconnect(false).catch(() => {}).finally(() => session.worker.terminate());
+  else session.worker?.terminate();
+}
+
 export class VideoBroker {
   constructor(rtc, ticket, key) {
     this.rtc = rtc;
@@ -20,17 +37,11 @@ export class VideoBroker {
       }
       const { identity, token } = await this.ticket();
       if (this.call !== call) return;
-      const provider = new sdk.ExternalE2EEKeyProvider();
-      await provider.setKey(this.key.buffer);
-      if (this.call !== call) return;
-      const worker = call.worker = new Worker(new URL("./livekit/worker.js", import.meta.url));
-      const relay = call.relay = new sdk.Room({
-        encryption: { keyProvider: provider, worker },
-        publishDefaults: { videoCodec: "vp8", simulcast: false, backupCodec: false },
-        disconnectOnPageLeave: false,
-      });
+      call.sdk = sdk;
+      const relay = await encryptedRelay(sdk, this.key, call);
+      if (this.call !== call) { disconnect(call); return; }
       const failed = () => this.fail(call, "Encrypted video disconnected. Retry to rejoin.");
-      worker.addEventListener("error", failed);
+      call.worker.addEventListener("error", failed);
       relay.on(sdk.RoomEvent.Disconnected, failed);
       relay.on(sdk.RoomEvent.TrackPublished, () => this.subscribe());
       relay.on(sdk.RoomEvent.TrackSubscribed, (track, pub, participant) => {
@@ -51,7 +62,9 @@ export class VideoBroker {
       if (this.call !== call) return;
       const url = new URL(location.origin);
       url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-      await relay.connect(url.origin, token, { autoSubscribe: false, rtcConfig: { iceServers: this.rtc.iceServers } });
+      call.url = url.origin;
+      call.options = { autoSubscribe: false, rtcConfig: { iceServers: this.rtc.iceServers } };
+      await relay.connect(call.url, token, call.options);
       if (this.call !== call) { await relay.disconnect(false); return; }
       if (!relay.localParticipant.isE2EEEnabled) throw new Error("Video encryption unavailable.");
       this.identity = identity;
@@ -75,10 +88,66 @@ export class VideoBroker {
     }
   }
 
+  // A receive-only session watches our actual encrypted camera publication.
+  // The SFU forwards the existing encoding; the preview never publishes.
+  async startPreview(call) {
+    const preview = call.preview = {};
+    const active = () => this.call === call && call.preview === preview;
+    const failed = () => {
+      if (!active() || preview.failed) return;
+      preview.failed = true;
+      this.previewStream = null;
+      disconnect(preview);
+      this.rtc.changed();
+    };
+    try {
+      const { token } = await this.ticket(true);
+      if (!active()) return;
+      const sdk = call.sdk;
+      const relay = await encryptedRelay(sdk, this.key, preview);
+      if (!active()) { disconnect(preview); return; }
+      const wanted = (p, pub) => p.identity === this.identity && pub.source === "camera" && pub.isEncrypted;
+      const subscribe = () => {
+        if (!active()) return;
+        for (const p of relay.remoteParticipants.values()) {
+          for (const pub of p.videoTrackPublications.values()) {
+            if (wanted(p, pub) && !pub.isDesired) pub.setSubscribed(true);
+          }
+        }
+      };
+      relay.on(sdk.RoomEvent.TrackPublished, subscribe);
+      relay.on(sdk.RoomEvent.Reconnected, subscribe);
+      relay.on(sdk.RoomEvent.TrackSubscribed, (track, pub, p) => {
+        if (!active() || !wanted(p, pub)) { pub.setSubscribed(false); return; }
+        this.previewStream = new MediaStream([track.mediaStreamTrack]);
+        this.rtc.changed();
+      });
+      relay.on(sdk.RoomEvent.TrackUnsubscribed, track => {
+        if (active() && this.previewStream?.getVideoTracks()[0] === track.mediaStreamTrack) {
+          this.previewStream = null; this.rtc.changed();
+        }
+      });
+      relay.on(sdk.RoomEvent.Disconnected, failed);
+      preview.worker.addEventListener("error", failed);
+      await relay.setE2EEEnabled(true);
+      if (!active()) return;
+      await relay.connect(call.url, token, call.options);
+      if (!active()) { disconnect(preview); return; }
+      subscribe();
+    } catch { failed(); }
+  }
+
+  stopPreview(call) {
+    const preview = call?.preview;
+    if (preview) { call.preview = null; disconnect(preview); }
+    this.previewStream = null;
+  }
+
   update() {
     this.subscribe();
     const call = this.call;
     if (!call || !this.identity) return;
+    if (!this.rtc.camera && call.preview) this.stopPreview(call);
     call.writes = call.writes.then(async () => {
       for (const [kind, source] of [["camera", "camera"], ["display", "screen_share"]]) {
         if (this.call !== call) return;
@@ -94,6 +163,7 @@ export class VideoBroker {
             backupCodec: false, degradationPreference: kind === "display" ? "maintain-resolution" : "balanced" });
           if (!publication.isEncrypted) throw new Error("Encryption unavailable");
           call.tracks.set(kind, track);
+          if (kind === "camera" && this.call === call && this.rtc.camera && !call.preview) this.startPreview(call);
         }
       }
     }).catch(() => this.fail(call, "Could not publish encrypted video. Retry to rejoin."));
@@ -112,7 +182,7 @@ export class VideoBroker {
     this.identity = null;
     this.error = "";
     this.streams.clear();
-    if (call?.relay) call.relay.disconnect(false).catch(() => {}).finally(() => call.worker.terminate());
-    else call?.worker?.terminate();
+    this.stopPreview(call);
+    disconnect(call);
   }
 }

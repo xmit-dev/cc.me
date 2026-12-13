@@ -79,9 +79,13 @@ arrow selects a 360p, 720p, or 1080p target. **Share screen** opens the
 browser’s display picker. The camera and display can run together. Sharing
 ends when you stop it in Rooms, stop capture in the browser, or leave the
 call. Screen sharing sends video only.
-**Call view** offers a gallery and an active-speaker layout that holds the last
-speaker during silence. Click a feed to enlarge it. Click outside the enlarged
-view or press Escape to return. Each video tile and its enlarged view have a smile button.
+**Call view** keeps the participants in a gallery or active-speaker layout.
+Shared screens have their own resizable pane. Choose the presenter from the
+screen dropdown when several people share. The choice follows you between
+the room, Call view, and the enlarged screen, even when the speaker changes. Click a feed to enlarge it. Click outside the enlarged
+view or press Escape to return. Hover or focus a video to react, including your own. On touchscreens, tap once
+to reveal the controls. Reactions travel from the bottom to the top of the feed;
+reduced-motion mode shows them in place.
 Reactions appear briefly on that feed for people watching the call and travel
 over WebRTC.
 
@@ -120,7 +124,12 @@ The browser derives a dedicated 256-bit media key from the invite fragment and
 uses LiveKit’s encoded-frame encryption before publishing. The SFU receives
 opaque room and participant IDs, track types, routing information and traffic
 timing. Nicknames and media keys stay with the browsers. Clients subscribe
-only to encrypted video from connected room peers. A browser without encoded
+only to encrypted video from connected room peers. A camera publisher uses a
+receive-only SFU session to decode their own encrypted camera for self-preview.
+This adds one return stream and keeps a single upload. Direct calls use a
+local WebRTC encoder and decoder that follow the first active peer’s codec,
+resolution, and available encoding limits. Individual connections can adapt
+differently. A browser without encoded
 transforms can still join voice and text chat. If relay setup fails, retry
 video from the call toolbar. A kick changes the moderated SFU room namespace
 and closes the current calls. Remaining members can rejoin with fresh tickets.
@@ -146,7 +155,11 @@ A promoted member accepts their invitation by registering a passkey. At least
 one enrolled admin must remain.
 
 Admin sign-in establishes a room-scoped, HttpOnly session for seven days.
-Ordinary members can enter with approval and a browser cookie. Lobby requests
+Admitted members return directly after a disconnect or reload while their
+seven-day room cookie is valid. A kick revokes admission. New lobby requests
+highlight the lobby count and trigger a brief notice and a chime for admins.
+The chime can be muted in room access; browsers may require an interaction
+with the tab before playing sound. Lobby requests
 carry the version of the code the applicant accepted. Changes require waiting
 applicants to accept again. Flower stores the encrypted code and nicknames,
 passkey public credentials, roles, and acceptance versions under a derived

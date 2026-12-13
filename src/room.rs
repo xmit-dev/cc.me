@@ -87,6 +87,8 @@ struct RoomEvent {
 enum Incoming {
     VideoTicket {
         request: String,
+        #[serde(default)]
+        preview: bool,
     },
     Signal {
         data: String,
@@ -150,6 +152,10 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>(db: Store) -> Router<S> {
         .route(
             "/rooms/vendor.js",
             get(|| async { script(include_str!("../docs/room-vendor.js")) }),
+        )
+        .route(
+            "/rooms/camera-preview.js",
+            get(|| async { script(include_str!("../docs/room-camera-preview.js")) }),
         )
         .route(
             "/rooms/media.js",
@@ -436,8 +442,8 @@ async fn room_socket(
                         if let Some(grant) = &grant && !grant.valid(&db).await? { break; }
                         let Ok(message) = serde_json::from_str::<Incoming>(&text) else { break };
                         let (kind, data) = match message {
-                            Incoming::VideoTicket { request } if uuid::Uuid::parse_str(&request).is_ok() => {
-                                let ticket = broker.as_ref().map(|b| b.ticket(&room, grant.as_ref().map(|g| g.epoch), identity));
+                            Incoming::VideoTicket { request, preview } if uuid::Uuid::parse_str(&request).is_ok() => {
+                                let ticket = broker.as_ref().map(|b| b.ticket(&room, grant.as_ref().map(|g| g.epoch), identity, preview));
                                 if !send_json(&mut socket, json!({ "reply": request, "applied": ticket })).await { break; }
                                 continue;
                             }

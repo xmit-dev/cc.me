@@ -54,10 +54,19 @@ test("one encrypted video upload serves multiple viewers and a wrong media key c
   }
   try {
     const sender = await join();
+    await sender.locator("#video-quality").selectOption("360");
     await sender.locator("#toggle-camera").click();
+    const dimensions = page => page.locator("#camera-grid video").evaluate(v => [v.videoWidth, v.videoHeight]);
+    await sender.waitForFunction(() => document.querySelector("#camera-grid video")?.videoWidth > 0);
+    const preview = await dimensions(sender);
+    assert.ok(preview[0] <= 640 && preview[1] <= 360);
+    assert.ok(await sender.locator("#camera-grid video").evaluate(video =>
+      window.testConnections.some(pc => pc.getReceivers().some(receiver =>
+        receiver.track === video.srcObject.getVideoTracks()[0]))));
     for (let i = 0; i < 2; i++) {
       const viewer = await join();
-      await viewer.waitForFunction(() => document.querySelector("#video-stage video")?.videoWidth > 0);
+      await viewer.waitForFunction(() => document.querySelector("#camera-grid video")?.videoWidth > 0);
+      assert.deepEqual(await dimensions(viewer), preview);
     }
     const wrong = await join(true);
     // Wait for actual inbound encrypted RTP before checking that decoding failed.

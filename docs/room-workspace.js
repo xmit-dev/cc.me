@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 
-// Both dividers keep their handle reachable at either limit.
-function splitter(divider, container, defaultSize, storageKey, update) {
+// Keep the handle reachable at either limit.
+export function splitter(divider, container, defaultSize, storageKey, update) {
   let size = defaultSize;
   let grabOffset = 0;
   const vertical = () => divider.getAttribute("aria-orientation") === "vertical";

@@ -166,7 +166,7 @@ async function openRoom() {
         },
       });
       const rtc = new RoomConnections(signalKey, files, data => chat.signal(data), renderRtc);
-      rtc.videoBroker = new VideoBroker(rtc, () => chat.mutate({ type: "video_ticket" }, "Video unavailable."), videoKey);
+      rtc.videoBroker = new VideoBroker(rtc, preview => chat.mutate({ type: "video_ticket", preview }, "Video unavailable."), videoKey);
       rtc.nickname = $("chat-nickname").value.trim() || "Guest";
       room = { rtc, chat, followChat: true, media: new RoomMedia(rtc), transfers: new Transfers(rtc, roomId) };
       $("room-title").textContent = title;

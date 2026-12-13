@@ -289,7 +289,8 @@ export class Transfers {
   render() {
     if (this.closed) return;
     const shared = this.filter === "shared";
-    const items = shared ? this.sharedFiles() : this.filter === "downloads" ? this.jobs : this.rtc.uploads;
+    const sharedFiles = this.sharedFiles();
+    const items = shared ? sharedFiles : this.filter === "downloads" ? this.jobs : this.rtc.uploads;
     const label = shared ? "files" : this.filter;
     const priority = { active: 0, checking: 0, uploading: 0, queued: 1, waiting: 1, paused: 1, choosing: 1, done: 2, uploaded: 2, "upload-paused": 2, "upload-waiting": 2, "upload-cancelled": 2, available: 3, requested: 3, sharing: 4 };
     const terms = this.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -299,8 +300,7 @@ export class Transfers {
     });
     matches.sort((a, b) => priority[a.state] - priority[b.state]);
     const visible = matches.slice(0, this.limit);
-    $("file-count").hidden = !shared;
-    if (shared) $("file-count").textContent = terms.length ? `${matches.length} / ${items.size}` : items.size;
+    $("file-count").textContent = shared && terms.length ? `${matches.length} / ${sharedFiles.size}` : sharedFiles.size;
     for (const [id, count] of [["download-count", this.jobs.size], ["upload-count", this.rtc.uploads.size]]) {
       $(id).textContent = count;
       $(id).hidden = count === 0;

@@ -35,7 +35,19 @@ export class RoomAccess {
     });
     $("member-login").onclick = $("login-passkey").onclick = () => this.passkey(false);
     $("create-passkey").onclick = $("enroll-passkey").onclick = () => this.passkey(true);
-    $("manage-room").onclick = () => $("access-dialog").showModal();
+    const sound = $("lobby-sound");
+    sound.checked = true;
+    try { sound.checked = localStorage.getItem("cc.me lobby sound") !== "off"; } catch {}
+    sound.onchange = () => {
+      try { localStorage.setItem("cc.me lobby sound", sound.checked ? "on" : "off"); } catch {}
+      if (sound.checked) this.enableSound();
+    };
+    const unlock = event => {
+      if (!event.isTrusted || !sound.checked || this.audio?.state === "running") return;
+      if (this.state?.admin || event.target.closest?.("#create-passkey,#login-passkey,#enroll-passkey,#member-login")) this.enableSound();
+    };
+    for (const type of ["pointerup", "keydown"]) document.addEventListener(type, unlock, { capture: true, signal: this.controller.signal });
+    $("manage-room").onclick = () => { $("lobby-alert").hidePopover(); $("access-dialog").showModal(); };
     $("close-access").onclick = () => $("access-dialog").close();
     $("conduct-form").onsubmit = event => {
       event.preventDefault();
@@ -115,6 +127,7 @@ export class RoomAccess {
     $("manage-room").hidden = !state.admitted;
     const pending = people.filter(p=>p.role==="waiting");
     $("manage-room").textContent = state.admin ? pending.length ? `Lobby (${pending.length})` : "Manage" : state.role==="nominated" ? "Admin invitation" : "Room access";
+    this.notifyWaiting(state.admin ? pending : [], previous?.people || []);
     $("admin-offer").hidden = state.role !== "nominated";
     $("member-login").hidden = !state.admitted || state.admin;
     $("access-people").hidden = $("conduct-form").hidden = !state.admin;
@@ -127,6 +140,43 @@ export class RoomAccess {
     this.people("member-list", people.filter(p=>p.role!=="waiting"));
     this.signature = signature;
     this.changed();
+  }
+  enableSound() {
+    try {
+      this.audio ??= new AudioContext();
+      if (this.audio.state !== "running") return this.audio.resume().catch(() => {});
+    } catch { /* The visual notice also works when audio is unavailable. */ }
+  }
+  notifyWaiting(pending, previousPeople) {
+    const notice = $("lobby-alert");
+    $("manage-room").classList.toggle("has-waiting", pending.length > 0);
+    const previous = new Set(previousPeople.filter(p => p.role === "waiting").map(p => p.id));
+    const arrivals = pending.filter(p => !previous.has(p.id));
+    if (!pending.length || this.announced?.some(id => !pending.some(p => p.id === id))) notice.hidePopover();
+    if (!arrivals.length) return;
+    this.announced = arrivals.map(p => p.id);
+    notice.textContent = arrivals.length === 1 ? arrivals[0].name + " is waiting in the lobby." : arrivals.length + " people joined the lobby.";
+    notice.showPopover();
+    clearTimeout(this.noticeTimer);
+    this.noticeTimer = setTimeout(() => notice.hidePopover(), 6500);
+    if ($("lobby-sound").checked) this.chime(this.announced);
+  }
+  async chime(arrivals) {
+    await this.enableSound();
+    const audio = this.audio;
+    if (this.closed || audio?.state !== "running" || arrivals !== this.announced ||
+        !$("lobby-sound").checked || !$("lobby-alert").matches(":popover-open")) return;
+    const now = audio.currentTime;
+    for (const [delay, frequency] of [[0, 587.33], [0.13, 783.99]]) {
+      const tone = audio.createOscillator(), gain = audio.createGain();
+      tone.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, now + delay);
+      gain.gain.exponentialRampToValueAtTime(0.07, now + delay + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + delay + 0.22);
+      tone.connect(gain).connect(audio.destination);
+      tone.onended = () => { tone.disconnect(); gain.disconnect(); };
+      tone.start(now + delay); tone.stop(now + delay + 0.23);
+    }
   }
   joinEnabled() {
     $("join-lobby").disabled = !this.state || (Boolean(this.state.code) && !$("accept-code").checked) || !$("lobby-name").value.trim();
@@ -184,6 +234,9 @@ export class RoomAccess {
   }
   close() {
     this.closed = true; clearTimeout(this.timer); this.controller.abort();
+    clearTimeout(this.noticeTimer); $("lobby-alert").hidePopover();
+    this.audio?.close().catch(() => {});
+    $("manage-room").classList.remove("has-waiting");
     $("lobby").hidden = $("manage-room").hidden = true;
     $("access-dialog").close();
   }
