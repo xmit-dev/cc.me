@@ -340,20 +340,29 @@ test("the roster kicks the selected membership when nicknames match", {
     await admin.locator("#create-moderated").click();
     await admin.locator("#create-passkey").click();
     await admin.locator("#manage-room").click();
-    async function admit() {
+    async function admit(duplicate) {
       const page = await browser.newPage();
       await page.goto(admin.url());
       await page.locator("#lobby-name").fill("same-name");
       await page.locator("#join-lobby").click();
       const request = admin.locator("#waiting-list li").filter({ hasText: "same-name" });
       await request.waitFor();
-      const id = await request.locator("span").getAttribute("title");
+      const id = await request.getAttribute("data-member");
+      assert.equal(await request.locator("span").textContent(), duplicate ? "same-name · #" + id.slice(0, 8) : "same-name");
       await request.getByRole("button", { name: "Admit" }).click();
       await page.locator("#room").waitFor();
       return { page, id };
     }
-    const first = await admit(), second = await admit();
+    const first = await admit(false);
+    await first.page.locator("#chat-message").fill("From the first member");
+    await first.page.locator("#chat-send").click();
+    const originalAuthor = admin.locator(".chat-line").filter({ hasText: "From the first member" }).locator(".nick");
+    await originalAuthor.waitFor({ state: "attached" });
+    assert.equal(await originalAuthor.getAttribute("title"), null);
+    const second = await admit(true);
     await admin.locator("#close-access").click();
+    await admin.getByRole("button", { name: "Kick same-name · #" + first.id.slice(0, 8), exact: true }).waitFor();
+    assert.ok((await originalAuthor.getAttribute("title")).includes(first.id.slice(0, 8)));
     await second.page.locator("#chat-message").fill("From the second member");
     await second.page.locator("#chat-send").click();
     const author = admin.locator(".chat-line").filter({ hasText: "From the second member" }).locator(".nick");
@@ -379,8 +388,11 @@ test("the roster kicks the selected membership when nicknames match", {
     await admin.locator('#roster button[data-member="' + second.id + '"]').click();
     await second.page.locator("#lobby").waitFor();
     await admin.locator("#manage-room").click();
-    assert.ok(await admin.locator('#member-list span[title="' + first.id + '"]').isVisible());
-    assert.equal(await admin.locator('#member-list span[title="' + second.id + '"]').count(), 0);
+    await admin.locator('#member-list [data-member="' + second.id + '"]').waitFor({ state: "detached" });
+    assert.equal(await admin.locator('#member-list [data-member="' + first.id + '"] span').textContent(), "same-name");
+    await admin.locator("#close-access").click();
+    await admin.getByRole("button", { name: "Kick same-name", exact: true }).waitFor();
+    assert.equal(await originalAuthor.getAttribute("title"), null);
   } finally {
     await browser.close();
   }

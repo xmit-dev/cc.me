@@ -159,7 +159,6 @@ async function openRoom() {
         nickname: () => rtc.nickname,
         ice: servers => rtc.setIceServers(servers),
         signal: (data, member) => rtc.receive(data, member),
-        memberCode: id => access?.memberCode(id),
         deleteMessage: moderated ? (id, revision) => membership.post("delete_message", {id, revision}) : null,
         messages: async (records, mode) => {
           const log = $("chat-log");
@@ -182,7 +181,8 @@ async function openRoom() {
       chat.setModerator(access?.state?.admin);
       rtc.videoBroker = new VideoBroker(rtc, preview => chat.mutate({ type: "video_ticket", preview }, "Video unavailable."), videoKey);
       rtc.nickname = $("chat-nickname").value.trim() || "Guest";
-      room = { rtc, chat, followChat: true, media: new RoomMedia(rtc, access), transfers: new Transfers(rtc, roomId) };
+      const media = new RoomMedia(rtc, access, members => chat.refreshAuthorCodes(members));
+      room = { rtc, chat, followChat: true, media, transfers: new Transfers(rtc, roomId) };
       $("room-privacy").textContent = moderated ? "The invite contains the encryption key. Admission requires admin approval." : generated
         ? "The invite link is the only key to this room."
         : "The name in the invite link is the encryption key. Anyone who knows or guesses it can join.";
@@ -260,7 +260,6 @@ function renderRtc() {
   if (peers.length > connected.length + failed) roomStatus += " · Connecting to others…";
   if (failed) roomStatus += ` · Could not connect to ${failed === 1 ? "one participant" : `${failed} participants`}.`;
   status("room-status", roomStatus);
-  $("voice-status").hidden = inCall === 0;
   const typing = connected.filter(peer => peer.typing).map(peer => peer.nickname || "Guest");
   status("chat-status", typing.length
     ? `${nicknameList.format(typing)} ${typing.length === 1 ? "is" : "are"} typing…` : "");

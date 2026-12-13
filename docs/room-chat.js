@@ -1,6 +1,7 @@
 import { DOMPurify, marked } from "./vendor.js";
 import { base64url } from "./rtc.js";
 import { emojiValue, reactionButton, rememberReaction } from "./reactions.js";
+import { nicknameCodes } from "./access.js";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -42,6 +43,7 @@ export class RoomChat {
   pending = new Map();
   reactionGroups = new WeakMap();
   reacting = new Set();
+  authorCodes = new Map();
 
   constructor(roomId, key, events) {
     const url = new URL(events.path || `/rooms/ws/${roomId}`, location.href);
@@ -322,6 +324,34 @@ export class RoomChat {
     };
   }
 
+  refreshAuthorCodes(online = this.onlineMembers) {
+    this.onlineMembers = online;
+    const authors = document.querySelectorAll("#chat-log .nick[data-member]");
+    const people = Array.from(authors, el => [el.dataset.nickname, el.dataset.member]);
+    this.authorCodes = nicknameCodes(people.concat(online || []));
+    for (const author of authors) this.labelAuthor(author);
+  }
+
+  labelAuthor(author) {
+    const { nickname, member } = author.dataset;
+    const code = this.authorCodes.get(nickname)?.get(member);
+    const title = code ? nickname + " · " + code : "";
+    if (author.title === title) return;
+    const name = author.firstElementChild;
+    name.querySelector(".nick-member")?.remove();
+    if (code) {
+      const tag = document.createElement("small");
+      tag.className = "nick-member";
+      tag.textContent = " · " + code;
+      name.append(tag);
+      author.title = title;
+      author.setAttribute("aria-label", title);
+    } else {
+      author.removeAttribute("title");
+      author.removeAttribute("aria-label");
+    }
+  }
+
   makeRow(record, message, proof) {
     const row = document.createElement("li");
     row.className = "chat-line";
@@ -340,18 +370,15 @@ export class RoomChat {
     nickname.tabIndex = 0;
     const name = document.createElement("bdi");
     name.textContent = message[0];
-    const memberCode = record.member && this.events.memberCode(record.member);
-    if (memberCode) {
-      const tag = document.createElement("small");
-      tag.className = "nick-member"; tag.textContent = " · " + memberCode;
-      name.append(tag);
-      nickname.title = message[0] + " · " + memberCode;
-      nickname.setAttribute("aria-label", nickname.title);
-    }
     nickname.append(name);
+    if (record.member) {
+      nickname.dataset.member = record.member;
+      nickname.dataset.nickname = message[0];
+      this.labelAuthor(nickname);
+    }
     // Reveal clipped names over the row without changing its height.
     function revealName() {
-      if (!memberCode && name.scrollWidth <= name.clientWidth) return;
+      if (!nickname.title && name.scrollWidth <= name.clientWidth) return;
       nickname.classList.add("expanded");
       const log = nickname.closest("#chat-log").getBoundingClientRect();
       const anchor = nickname.getBoundingClientRect();
@@ -421,6 +448,7 @@ export class RoomChat {
     }));
     if (!active()) return;
     const entries = document.createDocumentFragment();
+    let authorsChanged = mode === "replace" && Boolean(this.onlineMembers);
     let lastDay = mode === "append" ? list.lastElementChild?.dataset.day : null;
     if (mode === "replace") this.editor?.close();
     for (const entry of decoded) {
@@ -433,6 +461,8 @@ export class RoomChat {
         continue;
       }
       const row = message && this.makeRow(record, message, proof);
+      if (previous && previous.querySelector(".nick[data-member]")) authorsChanged = true;
+      if (record.member && message && !this.authorCodes.get(message[0])?.has(record.member)) authorsChanged = true;
       if (row) this.renderReactions(row, reactions);
       if (mode === "change") {
         const editor = this.editor;
@@ -483,5 +513,6 @@ export class RoomChat {
     } else {
       list.append(entries);
     }
+    if (authorsChanged) this.refreshAuthorCodes();
   }
 }

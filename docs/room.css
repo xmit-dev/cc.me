@@ -43,8 +43,6 @@ button:disabled { opacity: .52; cursor: default; }
 .rooms-home { color: var(--ink); gap: 4px; font: 650 16px system-ui, sans-serif; }
 .rooms-home .icon { color: var(--muted); }
 .call { flex: none; max-width: 100%; }
-#voice-status { flex: 1; min-width: 7ch; contain: inline-size; color: var(--muted); font-size: 12px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#voice-status.talking { color: var(--green); }
 #call-controls { gap: 4px; }
 #call #call-controls { flex-wrap: wrap; justify-content: flex-end; gap: 2px; }
 #call-controls .call-button { flex: none; }

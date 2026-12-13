@@ -1,6 +1,7 @@
 import { emojiValue, reactionButton, rememberReaction } from "./reactions.js";
 
 import { DirectCameraPreview } from "./camera-preview.js";
+import { nicknameCodes } from "./access.js";
 import { splitter } from "./workspace.js";
 
 const $ = id => document.getElementById(id);
@@ -176,9 +177,10 @@ export class RoomMedia {
   pending = new Set();
   generation = 0;
 
-  constructor(rtc, access) {
+  constructor(rtc, access, rosterChanged) {
     this.rtc = rtc;
     this.access = access;
+    this.rosterChanged = rosterChanged;
     this.directPreview = new DirectCameraPreview(rtc);
     this.quality = "720";
     try {
@@ -407,11 +409,6 @@ export class RoomMedia {
     const { rtc } = this;
     const others = Array.from(rtc.peers.values()).filter(peer => peer.ready);
     const people = [{ id: "local", nickname: rtc.nickname, voice: rtc.inCall, muted: !rtc.stream?.getAudioTracks()[0]?.enabled, speaking: rtc.speaking }, ...others];
-    const speakers = people.filter(person => person.voice && !person.muted && person.speaking);
-    const summary = rtc.inCall && !rtc.id ? "Reconnecting call…" : speakers.length ? speakers.map(person => person.nickname || "Guest").join(", ") + " speaking" : "";
-    $("voice-status").textContent = summary;
-    $("voice-status").title = summary;
-    $("voice-status").classList.toggle("talking", Boolean(speakers.length));
     $("join-voice").hidden = rtc.inCall;
     $("join-voice").disabled = !rtc.id;
     $("call-controls").hidden = !rtc.inCall;
@@ -510,12 +507,14 @@ export class RoomMedia {
 
   renderRoster(people) {
     const roster = $("roster"), access = this.access;
+    const identity = person => person.id === "local" ? access?.state?.me || this.rtc.id : person.member || person.id;
+    const members = people.map(person => [person.nickname || "Guest", identity(person)]);
+    const codes = nicknameCodes(members);
     const rows = people.map(person => {
       const self = person.id === "local";
       const name = person.nickname || "Guest";
       const member = self ? access?.state?.me : person.member;
-      const duplicate = people.some(other => other !== person && (other.nickname || "Guest") === name);
-      const code = member ? access.memberCode(member) : duplicate && !access ? "#" + (self ? this.rtc.id : person.id)?.slice(0, 8) : "";
+      const code = codes.get(name)?.get(identity(person));
       const talking = Boolean(person.voice && !person.muted && person.speaking);
       const label = name + (code ? " · " + code : "") + (self ? " (you)" : "");
       const kick = !self && access?.canKick(member);
@@ -525,6 +524,7 @@ export class RoomMedia {
     const signature = JSON.stringify(rows.map(row => [row.id, row.label, row.member, row.kick]));
     if (signature !== this.rosterSignature) {
       this.rosterSignature = signature;
+      if (access) this.rosterChanged(members);
       const focused = roster.contains(document.activeElement) && document.activeElement.dataset.member;
       roster.replaceChildren(...rows.map(row => {
         const chip = document.createElement("li"), text = document.createElement("span");
@@ -537,7 +537,7 @@ export class RoomMedia {
           action.type = "button"; action.dataset.member = row.member;
           action.title = "Kick " + row.label; action.setAttribute("aria-label", action.title);
           action.append(...content);
-          action.onclick = () => access.kick(row.member, row.name);
+          action.onclick = () => access.kick(row.member, row.label);
           chip.append(action);
         } else chip.append(...content);
         return chip;

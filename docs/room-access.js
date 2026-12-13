@@ -1,6 +1,26 @@
 import { base64url, decrypt, encrypt } from "./rtc.js";
 const $ = id => document.getElementById(id);
 
+// Index the identities actually sharing each displayed nickname.
+export function nicknameCodes(people) {
+  const names = new Map();
+  for (const [name, id] of people) {
+    if (!id) continue;
+    if (!names.has(name)) names.set(name, new Map());
+    names.get(name).set(id, "");
+  }
+  for (const members of names.values()) {
+    if (members.size < 2) continue;
+    const ids = [...members.keys()];
+    for (const id of ids) {
+      let length = 8;
+      while (length < id.length && ids.some(other => other !== id && other.startsWith(id.slice(0, length)))) length++;
+      members.set(id, "#" + id.slice(0, length));
+    }
+  }
+  return names;
+}
+
 function bytes(s) { return Uint8Array.from(atob(s.replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0)); }
 function options(value) {
   value.challenge = bytes(value.challenge);
@@ -170,8 +190,9 @@ export class RoomAccess {
     if (this.editVersion === undefined || (!state.admin || draft.value === this.editVersion)) {
       draft.value = code; this.editVersion = code; this.editRevision = state.revision;
     }
-    this.people("waiting-list", pending);
-    this.people("member-list", people.filter(p=>p.role!=="waiting"));
+    const codes = nicknameCodes(people.map(person => [person.name, person.id]));
+    this.people("waiting-list", pending, codes);
+    this.people("member-list", people.filter(p=>p.role!=="waiting"), codes);
     this.signature = signature;
     await this.changed(state);
   }
@@ -216,42 +237,37 @@ export class RoomAccess {
     for (const button of document.querySelectorAll("#waiting-list button,#member-list button")) button.disabled = Boolean(this.acting);
     $("join-lobby").disabled = this.acting || !this.state || (Boolean(this.state.code) && !$("accept-code").checked) || !$("lobby-name").value.trim();
   }
-  memberCode(id) {
-    const ids = this.state?.people || [];
-    let length = 8;
-    while (length < id.length && ids.some(person => person.id !== id && person.id.startsWith(id.slice(0, length)))) length++;
-    return "#" + id.slice(0, length);
-  }
   canKick(id) {
     const person = this.state?.people?.find(person => person.id === id);
     return this.state?.admin && person && (person.role !== "admin" || this.state.admins > 1);
   }
-  kick(id, nickname) {
+  kick(id, label) {
     if (!this.canKick(id)) return;
-    const label = this.memberCode(id) + " (" + nickname.replace(/\p{Bidi_Control}/gu, "") + ")";
-    if (!confirm("Kick " + label + " from this room?")) return;
+    if (!confirm("Kick " + label.replace(/\p{Bidi_Control}/gu, "") + " from this room?")) return;
     $("access-status").textContent = "";
     this.run(() => this.post("decide", {action:"kick", person:id, revision:this.state.revision})).then(() => {
       if (!this.closed && $("access-status").textContent && !$("access-dialog").open) $("access-dialog").showModal();
     });
   }
-  people(id, list) {
+  people(id, list, codes) {
     const target = $(id);
     target.replaceChildren();
     if (!list.length && id==="waiting-list") { const li=document.createElement("li");li.textContent="No one is waiting.";target.append(li); }
     for (const person of list) {
       const li = document.createElement("li");
+      li.dataset.member = person.id;
       const name = document.createElement("span");
-      name.textContent = person.name + " · " + this.memberCode(person.id) + (person.id===this.state.me ? " (you)" : "");
-      name.title = person.id;
+      const code = codes.get(person.name).get(person.id);
+      const label = person.name + (code ? " · " + code : "");
+      name.textContent = label + (person.id===this.state.me ? " (you)" : "");
       li.append(name);
       const role = document.createElement("small");
       role.textContent = {admin:"Admin", nominated:"Invited to be admin"}[person.role] || "";
       li.append(role);
-      const action = (label, value) => {
+      const action = (caption, value) => {
         const button = document.createElement("button");
-        button.type = "button"; button.className="button"; button.textContent = label; button.disabled = Boolean(this.acting);
-        button.onclick = label === "Kick" ? () => this.kick(person.id, person.name)
+        button.type = "button"; button.className="button"; button.textContent = caption; button.disabled = Boolean(this.acting);
+        button.onclick = caption === "Kick" ? () => this.kick(person.id, label)
           : () => this.run(() => this.post("decide", {action:value,person:person.id,revision:this.state.revision}));
         li.append(button);
       };
