@@ -121,9 +121,10 @@ expiring `TURN_USERNAME` and `TURN_CREDENTIAL` pair.
 ### Homepage activity
 
 The homepage shows 48 hourly and 30 daily buckets for active rooms, room events,
-and text posts. Each active-room chart shows the peak bucket count. Event and
-message charts sum their buckets. Empty buckets count as zero. Flower updates the totals in the same
-transaction as the event. A room counts once per active hour and once per active day, including
+and text posts. All homepage charts show the largest bucket in each window.
+Point at the chart or use the arrow keys to inspect individual buckets. Empty
+buckets count as zero. Flower updates the totals in the same transaction as
+the event. A room counts once per active hour and once per active day, including
 signaling from a tab that is open but quiet. Messages count when posted.
 Edits, deletions, reaction changes, signaling, and history clears also count
 as events. Direct file transfers, media, and typing stay outside these counts.

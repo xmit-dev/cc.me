@@ -523,6 +523,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/c", post(create_alias))
         .route("/c/{alias}", get(alias_redirect))
         .route("/stats", get(stats))
+        .route("/stats.js", get(|| async { script(include_str!("../docs/stats.js")) }))
         .route("/i/{public_keys}", get(peek_inbox).post(enqueue_inbox))
         .route(
             "/i/{public_keys}/websub",
@@ -611,6 +612,13 @@ async fn root(State(state): State<AppState>, RawQuery(raw_query): RawQuery) -> A
     let response = redirect(target.as_str())?;
     record_stat_soon(&state, StatKind::Redirect, None);
     Ok(response)
+}
+
+fn script(body: &'static str) -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        body,
+    )
 }
 
 async fn docs_styles() -> impl IntoResponse {

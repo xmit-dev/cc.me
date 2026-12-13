@@ -1,3 +1,5 @@
+use super::script;
+
 mod broker;
 mod moderation;
 
@@ -133,10 +135,6 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>(db: Store) -> Router<S> {
         .route(
             "/rooms/title.js",
             get(|| async { script(include_str!("../docs/room-title.js")) }),
-        )
-        .route(
-            "/rooms/activity.js",
-            get(|| async { script(include_str!("../docs/room-activity.js")) }),
         )
         .route(
             "/rooms/room.css",
@@ -280,13 +278,6 @@ async fn page() -> impl IntoResponse {
             ),
         ],
         Html(include_str!("../docs/room.html")),
-    )
-}
-
-fn script(body: &'static str) -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        body,
     )
 }
 

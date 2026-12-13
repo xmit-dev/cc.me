@@ -115,92 +115,16 @@
 
       <details id="stats" class="stats">
         <summary><h2>Stats</h2></summary>
-        <div class="charts">
-          <article class="room-stat">
-            <h3>Active rooms</h3>
-            <div class="pair">
-              <figure><figcaption>48h</figcaption><canvas id="h-active_rooms" aria-label="Active rooms over 48 hours"></canvas></figure>
-              <figure><figcaption>30d</figcaption><canvas id="d-active_rooms" aria-label="Active rooms over 30 days"></canvas></figure>
-            </div>
-          </article>
-          <article class="room-stat">
-            <h3>Room messages</h3>
-            <div class="pair">
-              <figure><figcaption>48h</figcaption><canvas id="h-messages" aria-label="Room messages over 48 hours"></canvas></figure>
-              <figure><figcaption>30d</figcaption><canvas id="d-messages" aria-label="Room messages over 30 days"></canvas></figure>
-            </div>
-          </article>
-          <article class="room-stat">
-            <h3>Room events</h3>
-            <div class="pair">
-              <figure><figcaption>48h</figcaption><canvas id="h-events" aria-label="Room events over 48 hours"></canvas></figure>
-              <figure><figcaption>30d</figcaption><canvas id="d-events" aria-label="Room events over 30 days"></canvas></figure>
-            </div>
-          </article>
+        <div class="charts"></div>
+        <template id="stat-card">
           <article>
-            <h3>Redirects</h3>
+            <h3></h3>
             <div class="pair">
-              <figure><figcaption>48h</figcaption><canvas id="h-redirects"></canvas></figure>
-              <figure><figcaption>30d</figcaption><canvas id="d-redirects"></canvas></figure>
+              <figure><figcaption>48h</figcaption><canvas></canvas></figure>
+              <figure><figcaption>30d</figcaption><canvas></canvas></figure>
             </div>
           </article>
-          <article>
-            <h3>Inboxes</h3>
-            <div class="pair">
-              <figure><figcaption>48h</figcaption><canvas id="h-inboxes"></canvas></figure>
-              <figure><figcaption>30d</figcaption><canvas id="d-inboxes"></canvas></figure>
-            </div>
-          </article>
-          <article>
-            <h3>Inboxed</h3>
-            <div class="pair">
-              <figure><figcaption>48h</figcaption><canvas id="h-inboxed_messages"></canvas></figure>
-              <figure><figcaption>30d</figcaption><canvas id="d-inboxed_messages"></canvas></figure>
-            </div>
-          </article>
-          <article>
-            <h3>Aliases</h3>
-            <div class="pair">
-              <figure><figcaption>48h</figcaption><canvas id="h-aliases"></canvas></figure>
-              <figure><figcaption>30d</figcaption><canvas id="d-aliases"></canvas></figure>
-            </div>
-          </article>
-          <article>
-            <h3>Forwarded</h3>
-            <div class="pair">
-              <figure><figcaption>48h</figcaption><canvas id="h-forwarded"></canvas></figure>
-              <figure><figcaption>30d</figcaption><canvas id="d-forwarded"></canvas></figure>
-            </div>
-          </article>
-          <article>
-            <h3>Secrets</h3>
-            <div class="pair">
-              <figure><figcaption>48h</figcaption><canvas id="h-secrets"></canvas></figure>
-              <figure><figcaption>30d</figcaption><canvas id="d-secrets"></canvas></figure>
-            </div>
-          </article>
-          <article>
-            <h3>Favicons</h3>
-            <div class="pair">
-              <figure><figcaption>48h</figcaption><canvas id="h-favicons"></canvas></figure>
-              <figure><figcaption>30d</figcaption><canvas id="d-favicons"></canvas></figure>
-            </div>
-          </article>
-          <article>
-            <h3>Fonts</h3>
-            <div class="pair">
-              <figure><figcaption>48h</figcaption><canvas id="h-fonts"></canvas></figure>
-              <figure><figcaption>30d</figcaption><canvas id="d-fonts"></canvas></figure>
-            </div>
-          </article>
-          <article>
-            <h3>Shots</h3>
-            <div class="pair">
-              <figure><figcaption>48h</figcaption><canvas id="h-shots"></canvas></figure>
-              <figure><figcaption>30d</figcaption><canvas id="d-shots"></canvas></figure>
-            </div>
-          </article>
-        </div>
+        </template>
       </details>
 
       <footer>
@@ -209,137 +133,6 @@
         e-mails.
       </footer>
     </main>
-    <script>
-      const nf = new Intl.NumberFormat();
-      const css = getComputedStyle(document.documentElement);
-      const color = css.getPropertyValue("--a").trim();
-      const muted = css.getPropertyValue("--m").trim();
-      function context(canvas) {
-        const ratio = devicePixelRatio || 1;
-        const box = canvas.getBoundingClientRect();
-        canvas.width = box.width * ratio;
-        canvas.height = box.height * ratio;
-        const ctx = canvas.getContext("2d");
-        ctx.scale(ratio, ratio);
-        return [ctx, box.width, box.height];
-      }
-      function drawSparkline(id, values, total, peak = false) {
-        const canvas = document.getElementById(id);
-        let points = [];
-        function paint(selected) {
-          const [ctx, width, height] = context(canvas);
-          const max = Math.max(...values, 1);
-          const pad = height / 12;
-          const plotBottom = height - pad - 16;
-          points = values.map((value, i) => ({
-            value,
-            x: pad + (i * (width - 2 * pad)) / Math.max(1, values.length - 1),
-            y: plotBottom - ((plotBottom - pad) * value) / max,
-          }));
-          const mark = points[selected];
-          ctx.clearRect(0, 0, width, height);
-          ctx.strokeStyle = color;
-          ctx.lineWidth = height / 28;
-          ctx.beginPath();
-          points.forEach((point, i) => {
-            if (i === 0) ctx.moveTo(point.x, point.y);
-            else ctx.lineTo(point.x, point.y);
-          });
-          ctx.stroke();
-          ctx.fillStyle = muted;
-          ctx.font = "1em ui-monospace, monospace";
-          ctx.textAlign = "right";
-          const value = mark ? mark.value : total;
-          const label = (peak && !mark ? "peak " : "") + nf.format(value);
-          ctx.fillText(label, width - pad, height - pad);
-          if (mark) {
-            ctx.beginPath();
-            ctx.arc(mark.x, mark.y, height / 16, 0, Math.PI * 2);
-            ctx.fillStyle = color;
-            ctx.fill();
-          }
-        }
-        let selected = -1;
-        const chartName = canvas.getAttribute("aria-label") || canvas.closest("article").querySelector("h3").textContent + " over " + canvas.previousElementSibling.textContent;
-        const repaint = () => {
-          paint(selected);
-          const value = selected < 0 ? total : values[selected];
-          canvas.setAttribute("aria-label", chartName + ", " +
-            (peak && selected < 0 ? "peak " : "") + nf.format(value));
-        };
-        repaint();
-        new ResizeObserver(repaint).observe(canvas);
-        canvas.tabIndex = 0;
-        canvas.addEventListener("pointermove", event => {
-          const x = event.clientX - canvas.getBoundingClientRect().left;
-          selected = points.reduce((best, p, i) => Math.abs(p.x - x) < Math.abs(points[best].x - x) ? i : best, 0);
-          repaint();
-        });
-        const reset = () => { selected = -1; repaint(); };
-        canvas.addEventListener("pointerleave", reset);
-        canvas.addEventListener("blur", reset);
-        canvas.addEventListener("keydown", event => {
-          const last = values.length - 1;
-          if (event.key === "Home") selected = 0;
-          else if (event.key === "End") selected = last;
-          else if (event.key === "ArrowLeft") selected = selected < 0 ? last : Math.max(0, selected - 1);
-          else if (event.key === "ArrowRight") selected = Math.min(last, selected + 1);
-          else return;
-          event.preventDefault(); repaint();
-        });
-      }
-      const draw = (prefix, data, totals) => {
-        for (const key of [
-          "redirects",
-          "inboxes",
-          "inboxed_messages",
-          "aliases",
-          "forwarded",
-          "secrets",
-          "favicons",
-          "fonts",
-          "shots",
-        ]) {
-          drawSparkline(
-            `${prefix}-${key}`,
-            data.map((bucket) => bucket[key]),
-            totals[key],
-          );
-        }
-      };
-      function retryButton(card, label, load) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.textContent = label;
-        button.onclick = () => { button.remove(); load(); };
-        document.querySelector(card).append(button);
-      }
-      function loadRooms() {
-        import("/rooms/activity.js")
-          .then(({ drawRoomActivity }) => drawRoomActivity(drawSparkline))
-          .catch(() => retryButton(".room-stat", "Retry room stats", loadRooms));
-      }
-      function loadServices() {
-        fetch("/stats")
-          .then(r => { if (!r.ok) throw new Error(); return r.json(); })
-          .then(s => {
-            draw("h", s.hourly, s.last_48_hours);
-            draw("d", s.daily, s.last_30_days);
-          })
-          .catch(() => retryButton(".charts article:not(.room-stat)", "Retry stats", loadServices));
-      }
-      const stats = document.getElementById("stats");
-      let loaded = false;
-      const loadStats = () => {
-        if (loaded) return;
-        loaded = true;
-        loadRooms();
-        loadServices();
-      };
-      stats.addEventListener("toggle", () => {
-        if (stats.open) loadStats();
-      });
-      if (stats.open) loadStats();
-    </script>
+    <script type="module" src="/stats.js"></script>
   </body>
 </html>
