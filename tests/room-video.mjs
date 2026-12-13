@@ -135,6 +135,13 @@ test("stopping a screen share and reconnecting signaling preserves the call", {
     await viewer.waitForFunction(() => document.querySelector("#camera-grid video")?.videoWidth > 0);
     assert.equal(await presenter.locator("#mute-voice").getAttribute("aria-pressed"), "true");
     assert.equal(await viewer.locator("#deafen-voice").getAttribute("aria-pressed"), "true");
+    const expectPresence = text => Promise.all(callers.map(page =>
+      page.waitForFunction(expected => document.getElementById("room-status").textContent === expected, text)));
+    await expectPresence("2 online · 2 in call");
+    await viewer.locator("#leave-voice").click();
+    await expectPresence("2 online · 1 in call");
+    await presenter.locator("#leave-voice").click();
+    await expectPresence("2 online");
   } finally {
     await browser.close();
   }

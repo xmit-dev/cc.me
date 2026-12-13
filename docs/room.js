@@ -254,10 +254,13 @@ function renderRtc() {
   const peers = Array.from(room.rtc.peers.values());
   const connected = peers.filter(peer => peer.ready);
   const failed = peers.filter(peer => peer.failed).length;
-  let roomStatus = (!room.chat.ready && room.chat.status) || room.rtc.status || `${connected.length + 1} connected`;
+  const inCall = connected.filter(peer => peer.voice).length + Number(room.rtc.inCall);
+  let roomStatus = (!room.chat.ready && room.chat.status) || room.rtc.status || `${connected.length + 1} online`;
+  if (inCall && room.rtc.id) roomStatus += ` · ${inCall} in call`;
   if (peers.length > connected.length + failed) roomStatus += " · Connecting to others…";
   if (failed) roomStatus += ` · Could not connect to ${failed === 1 ? "one participant" : `${failed} participants`}.`;
   status("room-status", roomStatus);
+  $("voice-status").hidden = inCall === 0;
   const typing = connected.filter(peer => peer.typing).map(peer => peer.nickname || "Guest");
   status("chat-status", typing.length
     ? `${nicknameList.format(typing)} ${typing.length === 1 ? "is" : "are"} typing…` : "");
