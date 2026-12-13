@@ -57,6 +57,57 @@ document.addEventListener("click", event => {
 const stageView = mediaPanes("video-stage");
 const callView = mediaPanes("call-panes");
 
+// Keep one set of controls so media state and keyboard shortcuts work in both views.
+const callDialog = $("call-dialog");
+let hideControlsTimer;
+let fullscreenSession;
+function revealCallControls() {
+  callDialog.toggleAttribute("data-show-controls", true);
+  clearTimeout(hideControlsTimer);
+  hideControlsTimer = setTimeout(() => callDialog.removeAttribute("data-show-controls"), 2400);
+}
+callDialog.addEventListener("pointermove", revealCallControls);
+callDialog.addEventListener("pointerdown", revealCallControls, true);
+callDialog.addEventListener("keydown", revealCallControls);
+
+async function openCallView() {
+  if (fullscreenSession || callDialog.open) return false;
+  const session = fullscreenSession = { native: false };
+  if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+    try {
+      await document.documentElement.requestFullscreen();
+      session.native = true;
+    } catch { /* Use the full-viewport dialog where browser fullscreen is unavailable. */ }
+  }
+  if (fullscreenSession !== session) {
+    if (session.native && !fullscreenSession && document.fullscreenElement === document.documentElement) document.exitFullscreen().catch(() => {});
+    return false;
+  }
+  // Put the modal above the fullscreen element, including in WebKit's top layer.
+  $("fullscreen-tools").prepend($("call-controls"));
+  $("fullscreen-tools").append($("media-notices"));
+  callDialog.showModal();
+  return true;
+}
+function closeCallView() {
+  const session = fullscreenSession;
+  if (!session && !callDialog.open) return;
+  fullscreenSession = null;
+  if (session?.native && document.fullscreenElement === document.documentElement) document.exitFullscreen().catch(() => {});
+  if (callDialog.open) callDialog.close();
+  clearTimeout(hideControlsTimer);
+  callDialog.removeAttribute("data-show-controls");
+  if ($("call-controls").parentElement !== $("call")) {
+    $("call").append($("call-controls"));
+    $("room").prepend($("media-notices"));
+    if (!$("room-toolbar").hidden) ($("call-controls").hidden ? $("join-voice") : $("call-view")).focus({ preventScroll: true });
+  }
+}
+document.addEventListener("fullscreenchange", () => {
+  if (fullscreenSession?.native && !document.fullscreenElement) closeCallView();
+});
+callDialog.addEventListener("close", () => { if (!callDialog.open) closeCallView(); });
+
 // Keep the native picker and its keyboard selection intact across speaking updates.
 function syncScreenPicker(picker, screens, selected) {
   picker.hidden = screens.size < 2;
@@ -123,20 +174,14 @@ export class RoomMedia {
     } catch {}
     $("video-quality").value = this.quality;
     const dialog = $("call-dialog");
-    const outside = event => {
-      const rect = dialog.getBoundingClientRect();
-      return event.target === dialog && (event.clientX < rect.left || event.clientX >= rect.right ||
-        event.clientY < rect.top || event.clientY >= rect.bottom);
-    };
-    let backdropDown = false;
-    dialog.onpointerdown = event => { backdropDown = outside(event); };
-    dialog.onclick = event => { if (backdropDown && outside(event)) dialog.close(); backdropDown = false; };
     for (const picker of [stageView.picker, callView.picker]) {
       picker.onchange = () => { this.selectedScreen = picker.value; this.render(); };
     }
-    $("call-view").onclick = () => { $("call-dialog").showModal(); this.render(); };
-    $("call-dialog").onclose = () => this.syncTiles(this.gallery, callView, new Map(), new Map());
-    $("close-call-view").onclick = () => $("call-dialog").close();
+    $("call-view").onclick = async () => { if (await openCallView()) this.render(); };
+    dialog.onclose = () => {
+      if (!dialog.open) this.syncTiles(this.gallery, callView, new Map(), new Map());
+    };
+    $("close-call-view").onclick = closeCallView;
     for (const layout of ["speaker", "gallery"]) $(layout + "-layout").onclick = () => { this.pinned = null; this.layout = layout; this.render(); };
     $("share-screen").onclick = () => this.shareDisplay();
     $("retry-video").onclick = () => rtc.broker?.join();
@@ -328,7 +373,7 @@ export class RoomMedia {
     clearTimeout(this.speakerTimer);
     this.lead = null;
     this.pinned = null;
-    $("call-dialog").close();
+    closeCallView();
     for (const stream of [this.rtc.stream, this.rtc.camera, this.rtc.display]) stream?.getTracks().forEach(track => track.stop());
     this.rtc.stream = this.rtc.camera = this.rtc.display = null;
     this.deafened = false;
@@ -350,7 +395,7 @@ export class RoomMedia {
     const people = [{ id: "local", nickname: rtc.nickname, voice: rtc.inCall, muted: !rtc.stream?.getAudioTracks()[0]?.enabled, speaking: rtc.speaking }, ...others];
     const speakers = people.filter(person => person.voice && !person.muted && person.speaking);
     const count = people.filter(person => person.voice).length;
-    const summary = speakers.length ? speakers.map(person => person.nickname || "Guest").join(", ") + " speaking" : count ? `${count} in call` : "No one in call";
+    const summary = rtc.inCall && !rtc.id ? "Reconnecting call…" : speakers.length ? speakers.map(person => person.nickname || "Guest").join(", ") + " speaking" : count ? `${count} in call` : "No one in call";
     $("voice-status").textContent = summary;
     $("voice-status").title = summary;
     $("voice-status").classList.toggle("talking", Boolean(speakers.length));
@@ -409,7 +454,7 @@ export class RoomMedia {
 
     const broker = rtc.broker;
     const waiting = broker && !broker.identity;
-    $("broker-status").textContent = rtc.inCall && waiting ? broker.error || "Connecting encrypted video…" : "";
+    $("broker-status").textContent = rtc.inCall && rtc.id && waiting ? broker.error || "Connecting encrypted video…" : "";
     $("retry-video").hidden = !(rtc.inCall && broker?.error);
     $("toggle-camera").disabled ||= Boolean(waiting && !rtc.camera);
     $("share-screen").hidden = !navigator.mediaDevices?.getDisplayMedia;

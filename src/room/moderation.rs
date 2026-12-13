@@ -1,7 +1,11 @@
 // Room names, lobby nicknames and the code of conduct stay encrypted or derived
 // in the browser. Flower stores authorization separately from chat content.
 use super::*;
-use axum::{Json, extract::DefaultBodyLimit, routing::post};
+use axum::{
+    Json,
+    extract::{DefaultBodyLimit, rejection::JsonRejection},
+    routing::post,
+};
 use cc_me::storage::{Record, Write, unix_seconds};
 use uuid::Uuid;
 use webauthn_rs::prelude::*;
@@ -260,8 +264,9 @@ async fn access(
     State(svc): State<RoomService>,
     Path(room): Path<String>,
     headers: HeaderMap,
-    Json(cmd): Json<Command>,
+    command: Result<Json<Command>, JsonRejection>,
 ) -> Answer<Response> {
+    let Json(cmd) = command.map_err(|e| error(e.status(), "Invalid room access request."))?;
     let gate = &svc.gate;
     gate.check(&room, &headers)?;
     let db = &svc.db;
@@ -733,7 +738,7 @@ mod tests {
                 header::COOKIE,
                 cookie.split(';').next().unwrap().parse().unwrap(),
             );
-            access(State(service.clone()), Path(room.clone()), h, Json(cmd))
+            access(State(service.clone()), Path(room.clone()), h, Ok(Json(cmd)))
         };
         let set_title = || Command::SetTitle {
             previous: None,

@@ -112,7 +112,7 @@
         <p class="notice" id="lobby-error" role="alert"></p>
       </section>
       <div id="room" hidden>
-        <div class="media-notices"><span id="preview-status" role="status"></span><span id="broker-status" role="status"></span><button type="button" id="retry-video" class="text-action" hidden>Retry video</button><p id="media-error" role="status"></p><button type="button" class="text-action" id="play-voice" hidden>Play call audio</button></div>
+        <div class="media-notices" id="media-notices"><span id="preview-status" role="status"></span><span id="broker-status" role="status"></span><button type="button" id="retry-video" class="text-action" hidden>Retry video</button><p id="media-error" role="status"></p><button type="button" class="text-action" id="play-voice" hidden>Play call audio</button></div>
         <div id="voice-audio" hidden></div>
         <div id="room-layout">
           <div id="video-stage" class="media-panes" aria-label="Call video" hidden>
@@ -197,14 +197,18 @@
         <dialog id="access-dialog" aria-labelledby="access-title">
           <div class="dialog-heading"><h2 id="access-title">Room access</h2><button type="button" class="icon-button" id="close-access" aria-label="Close room access">×</button></div>
           <div id="admin-offer" hidden><p>An admin invited you to help manage this room.</p><button type="button" class="button primary" id="enroll-passkey">Accept with a passkey</button></div>
-          <section id="access-people" hidden><label class="lobby-sound"><input type="checkbox" id="lobby-sound" checked /> Sound for new lobby requests</label><h3>Lobby</h3><ul id="waiting-list"></ul><h3>Members</h3><ul id="member-list"></ul></section>
+          <section id="access-people" hidden><label class="lobby-sound"><input type="checkbox" id="lobby-sound" checked /> Play a chime on this device when someone asks to join</label><h3>Lobby</h3><ul id="waiting-list"></ul><h3>Members</h3><ul id="member-list"></ul></section>
           <form id="conduct-form" hidden><label for="conduct-edit">Code of conduct</label><textarea id="conduct-edit" rows="4" maxlength="3500" placeholder="Optional rules for joining this room"></textarea><button class="button" type="submit">Save code of conduct</button></form>
           <div class="conduct-text" id="member-conduct"></div>
           <button type="button" class="button" id="member-login" hidden>Sign in as admin</button>
           <p id="access-status" class="notice" role="status"></p>
         </dialog>
         <dialog id="call-dialog" aria-labelledby="call-title">
-          <div class="dialog-heading"><h2 class="sr-only" id="call-title">Call view</h2><div class="layout-choices" role="group" aria-label="Participant layout"><button type="button" id="speaker-layout" aria-pressed="true">Speaker</button><button type="button" id="gallery-layout" aria-pressed="false">Gallery</button></div><button type="button" class="icon-button" id="close-call-view" aria-label="Close call view">×</button></div>
+          <h2 class="sr-only" id="call-title">Call view</h2>
+          <button type="button" class="icon-button" id="close-call-view" aria-label="Exit call view" title="Exit call view (Esc)" autofocus><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+          <div id="fullscreen-tools" role="group" aria-label="Call controls">
+            <div class="layout-choices" role="group" aria-label="Participant layout"><button type="button" id="speaker-layout" aria-pressed="true">Speaker</button><button type="button" id="gallery-layout" aria-pressed="false">Gallery</button></div>
+          </div>
           <div id="call-panes" class="media-panes" aria-label="Call video">
             <div class="screen-pane" id="call-screen" hidden>
               <select class="screen-picker" aria-label="Screen to view" title="Choose a shared screen" hidden></select>

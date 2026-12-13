@@ -78,8 +78,11 @@ resumes them. Click the camera icon to toggle your webcam. Its dropdown
 arrow selects a 360p, 720p, or 1080p target. **Share screen** opens the
 browser’s display picker. The camera and display can run together. Sharing
 ends when you stop it in Rooms, stop capture in the browser, or leave the
-call. Screen sharing sends video only.
-**Call view** keeps the participants in a gallery or active-speaker layout.
+call. A signaling reconnect automatically restores the call for admitted
+participants, preserving microphone, camera, and deafen settings. Screen sharing sends video only.
+**Call view** fills the screen with a gallery or active-speaker layout. Move
+the pointer, tap, or use Tab to reach the call controls. The exit button and
+Escape return to the room while the call continues.
 Shared screens have their own resizable pane. Choose the presenter from the
 screen dropdown when several people share. The choice follows you between
 the room and Call view, even when the speaker changes. Click a participant to

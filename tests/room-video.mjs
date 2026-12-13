@@ -4,10 +4,7 @@ import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import test from "node:test";
 
-test("one encrypted video upload serves multiple viewers and a wrong media key cannot decode it", {
-  skip: !process.env.ROOMS_VIDEO_TEST_URL,
-  timeout: 100_000,
-}, async () => {
+async function videoFixture() {
   const url = new URL(process.env.ROOMS_VIDEO_TEST_URL);
   assert.ok(["localhost", "127.0.0.1", "[::1]"].includes(url.hostname), "Use a local Rooms test gateway");
   url.hash = randomUUID();
@@ -18,6 +15,14 @@ test("one encrypted video upload serves multiple viewers and a wrong media key c
       "--autoplay-policy=no-user-gesture-required", "--disable-renderer-backgrounding",
       "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows"],
   });
+  return { url, browser };
+}
+
+test("one encrypted video upload serves multiple viewers and a wrong media key cannot decode it", {
+  skip: !process.env.ROOMS_VIDEO_TEST_URL,
+  timeout: 100_000,
+}, async () => {
+  const { url, browser } = await videoFixture();
   async function join(wrongKey = false) {
     const context = await browser.newContext({ permissions: ["microphone", "camera"] });
     await context.addInitScript(wrong => {
@@ -81,6 +86,55 @@ test("one encrypted video upload serves multiple viewers and a wrong media key c
     assert.ok(incoming.every(r => !r.framesDecoded));
     assert.equal(await wrong.locator("#video-stage video").evaluateAll(videos => videos.some(v => v.videoWidth > 0)), false);
     assert.equal((await sender.evaluate(stats, "outbound-rtp")).filter(r => r.framesEncoded > 0).length, 1);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("stopping a screen share and reconnecting signaling preserves the call", {
+  skip: !process.env.ROOMS_VIDEO_TEST_URL,
+  timeout: 100_000,
+}, async () => {
+  const { url, browser } = await videoFixture();
+  try {
+    const callers = [];
+    for (let i = 0; i < 2; i++) {
+      const context = await browser.newContext({ permissions: ["microphone", "camera"] });
+      await context.addInitScript(() => {
+        const Native = WebSocket;
+        window.WebSocket = class extends Native {
+          constructor(...args) {
+            super(...args);
+            if (new URL(this.url).pathname.startsWith("/rooms/ws/")) window.roomSocket = this;
+          }
+        };
+        navigator.mediaDevices.getDisplayMedia = () => navigator.mediaDevices.getUserMedia({ video: true });
+      });
+      const page = await context.newPage();
+      await page.goto(url.href);
+      await page.locator("#join-voice").click();
+      callers.push(page);
+    }
+    const [presenter, viewer] = callers;
+    await presenter.locator("#mute-voice").click();
+    await viewer.locator("#deafen-voice").click();
+    await presenter.locator("#toggle-camera").click();
+    await presenter.locator("#share-screen").click();
+    await viewer.waitForFunction(() => document.querySelector("#stage-screen video")?.videoWidth > 0);
+    await presenter.locator("#share-screen").click();
+    await viewer.locator("#stage-screen video").waitFor({ state: "detached" });
+    await Promise.all(callers.map(page => page.evaluate(() => {
+      window.oldSocket = window.roomSocket;
+      window.roomSocket.close();
+    })));
+    for (const page of callers) {
+      await page.waitForFunction(() => window.roomSocket !== window.oldSocket &&
+        window.roomSocket.readyState === WebSocket.OPEN && document.querySelector("#voice-audio audio"));
+      assert.ok(await page.locator("#join-voice").isHidden());
+    }
+    await viewer.waitForFunction(() => document.querySelector("#camera-grid video")?.videoWidth > 0);
+    assert.equal(await presenter.locator("#mute-voice").getAttribute("aria-pressed"), "true");
+    assert.equal(await viewer.locator("#deafen-voice").getAttribute("aria-pressed"), "true");
   } finally {
     await browser.close();
   }

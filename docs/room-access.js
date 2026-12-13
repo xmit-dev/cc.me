@@ -29,10 +29,7 @@ export class RoomAccess {
     $("lobby").hidden = false;
     $("accept-code").onchange = () => this.joinEnabled();
     $("lobby-name").oninput = () => this.joinEnabled();
-    $("join-lobby").onclick = () => this.run(async () => {
-      const label = await this.label();
-      await this.post("request", { label, accepted: $("accept-code").checked ? this.state.revision : null });
-    });
+    $("join-lobby").onclick = () => this.run(() => this.requestAdmission(), false);
     $("member-login").onclick = $("login-passkey").onclick = () => this.passkey(false);
     $("create-passkey").onclick = $("enroll-passkey").onclick = () => this.passkey(true);
     const sound = $("lobby-sound");
@@ -64,13 +61,39 @@ export class RoomAccess {
   }
 
   async post(op, fields = {}) {
-    const res = await fetch(`/rooms/access/${this.id}`, {
-      method: "POST", credentials: "same-origin", headers: {"Content-Type":"application/json"},
-      body: JSON.stringify({op,...fields}), signal: this.controller.signal,
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Could not update room access.");
-    return data;
+    let res;
+    try {
+      res = await fetch(`/rooms/access/${this.id}`, {
+        method: "POST", credentials: "same-origin", headers: {"Content-Type":"application/json","Accept":"application/json"},
+        body: JSON.stringify({op,...fields}), signal: this.controller.signal,
+      });
+    } catch (error) {
+      if (this.closed) throw error;
+      throw Object.assign(new Error("Could not reach the room. Check your connection and try again."), { retryable: true });
+    }
+    const data = await res.json().catch(() => null);
+    if (res.ok && data && typeof data === "object" && !Array.isArray(data) &&
+        (op !== "state" && op !== "request" || typeof data.exists === "boolean")) return data;
+    const message = typeof data?.error === "string" ? data.error : "Could not confirm room access. Please try again.";
+    throw Object.assign(new Error(message), { retryable: res.ok || res.status >= 500 || [401, 409].includes(res.status) });
+  }
+
+  async requestAdmission() {
+    const fields = { label: await this.label(), accepted: $("accept-code").checked ? this.state.revision : null };
+    let state;
+    try {
+      state = await this.post("request", fields);
+    } catch (error) {
+      if (!error.retryable || this.closed) throw error;
+      // The write can succeed even when the response is lost. Reconcile first,
+      // then retry once using the original consent and browser session.
+      state = await this.post("state");
+      if (!state.admitted && (state.role !== "waiting" || state.stale)) {
+        if (state.code && state.revision !== fields.accepted) throw new Error("The code of conduct changed. Review it and request to join again.");
+        state = await this.post("request", fields);
+      }
+    }
+    await this.applyState(state);
   }
   label() {
     const name = (this.state?.admitted ? $("chat-nickname") : $("lobby-name")).value.trim() || "Guest";
@@ -85,8 +108,16 @@ export class RoomAccess {
   async sync() {
     if (this.closed || this.acting || this.poll) return;
     this.poll = this.refresh();
-    try { await this.poll; }
-    catch (err) { if (!this.closed) this.error(err); }
+    try {
+      await this.poll;
+      if (!this.closed && this.pollError && this.pollError.textContent === this.pollMessage) this.pollError.textContent = "";
+      this.pollError = null;
+    } catch (err) {
+      if (!this.closed) {
+        this.pollError = this.error(err);
+        this.pollMessage = this.pollError.textContent;
+      }
+    }
     finally { this.poll = null; if (!this.acting) this.schedule(); }
   }
   schedule() {
@@ -94,7 +125,9 @@ export class RoomAccess {
     if (!this.closed) this.timer = setTimeout(() => this.sync(), 2000);
   }
   async refresh() {
-    const state = await this.post("state");
+    await this.applyState(await this.post("state"));
+  }
+  async applyState(state) {
     const signature = JSON.stringify(state);
     if (this.closed || (signature === this.signature && this.editVersion !== undefined)) return;
     const code = await this.read(state.code, "conduct");
@@ -116,6 +149,7 @@ export class RoomAccess {
     $("lobby-conduct").hidden = !state.code;
     $("conduct-text").textContent = code;
     const waiting = state.role === "waiting" && !state.stale;
+    if ((waiting && previous?.role !== "waiting") || (state.admitted && !previous?.admitted)) $("lobby-error").textContent = "";
     const create = !state.exists && Boolean(this.setup);
     $("lobby-status").textContent = !state.exists ? create ? "Create a passkey to administer this room." : "This moderated room has not been created."
       : waiting ? "Waiting for an admin to admit you." : state.stale ? "The code of conduct changed. Review it to rejoin the lobby." : "An admin approves requests to enter this room.";
@@ -179,7 +213,7 @@ export class RoomAccess {
     }
   }
   joinEnabled() {
-    $("join-lobby").disabled = !this.state || (Boolean(this.state.code) && !$("accept-code").checked) || !$("lobby-name").value.trim();
+    $("join-lobby").disabled = this.acting || !this.state || (Boolean(this.state.code) && !$("accept-code").checked) || !$("lobby-name").value.trim();
   }
   people(id, list) {
     const target = $(id);
@@ -209,18 +243,24 @@ export class RoomAccess {
   }
   error(err) {
     const message = err.name==="NotAllowedError" ? "Passkey request cancelled or unavailable." : err.message;
-    $(this.state?.admitted ? "access-status" : "lobby-error").textContent = message;
+    const target = $(this.state?.admitted ? "access-status" : "lobby-error");
+    target.textContent = message;
+    return target;
   }
-  async run(action) {
+  async run(action, refresh = true) {
     if (this.closed || this.acting) return;
     this.acting = true;
+    this.joinEnabled();
     clearTimeout(this.timer);
     try {
-      if (this.poll) await this.poll;
+      if (this.poll) await this.poll.catch(() => {});
+      if (this.closed) return;
+      this.pollError = null;
       $("lobby-error").textContent = $("access-status").textContent = "";
-      await action(); await this.refresh();
+      await action();
+      if (refresh) await this.refresh();
     } catch(err) { if (!this.closed) this.error(err); }
-    finally { this.acting=false;this.schedule(); }
+    finally { this.acting = false; if (!this.closed) this.joinEnabled(); this.schedule(); }
   }
   passkey(register) {
     this.run(async () => {

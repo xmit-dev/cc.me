@@ -273,8 +273,14 @@ function renderChat() {
   if (chat.ready && !rtc.id) {
     rtc.broker = chat.videoBroker ? rtc.videoBroker : null;
     rtc.connect();
+    if (rtc.inCall) rtc.broker?.join();
   }
-  if (!chat.ready && rtc.id) { room.media.leave(); rtc.disconnect(); }
+  if (!chat.ready && rtc.id) {
+    // Drop the old peer identities and relay grants. Keep local call choices
+    // and capture until we reconnect, leave the room, or lose admission.
+    rtc.broker?.leave();
+    rtc.disconnect();
+  }
   if (!chat.ready) renderRtc();
   $("chat-older").hidden = !chat.before;
   $("chat-older").disabled = chat.loading;
