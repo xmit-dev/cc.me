@@ -67,9 +67,13 @@ function leave() {
   $("invite-dialog").close();
 }
 
-function scrollChat() {
+function scrollChat(force = false) {
   const log = $("chat-log");
   if (!room || !log.clientHeight) return;
+  // WebKit can deliver scroll events after socket updates. Observe an upward
+  // scroll before those updates get a chance to pin the reader again.
+  if (force !== true && log.scrollTop < (room.lastChatTop ?? 0) - 2 &&
+      log.scrollHeight - log.clientHeight - log.scrollTop > 12) room.followChat = false;
   if (room.followChat) {
     log.scrollTop = log.scrollHeight;
     room.lastChatTop = log.scrollTop;
@@ -79,7 +83,7 @@ function scrollChat() {
 
 function jumpToLatest() {
   if (room) room.followChat = true;
-  scrollChat();
+  scrollChat(true);
 }
 
 $("chat-log").onscroll = () => {
@@ -152,7 +156,7 @@ async function openRoom() {
           $("chat-empty").hidden = !empty;
           $("chat-wipe").hidden = empty || (moderated && !access?.state?.admin);
           if (mode === "replace") room.followChat = true;
-          if (mode !== "prepend") scrollChat();
+          if (mode !== "prepend") scrollChat(mode === "replace");
           if (!panels.visible("chat")) {
             if (mode === "replace") unread = 0;
             if (mode === "append") unread += records.length;

@@ -379,8 +379,6 @@ export class RoomChat {
       } catch { return null; }
     }));
     if (!active()) return;
-    const height = list.scrollHeight;
-    const top = list.scrollTop;
     const entries = document.createDocumentFragment();
     let lastDay = mode === "append" ? list.lastElementChild?.dataset.day : null;
     if (mode === "replace") this.editor?.close();
@@ -433,9 +431,12 @@ export class RoomChat {
       entries.append(row);
     }
     if (mode === "prepend") {
+      const anchor = list.querySelector(".chat-line");
+      const anchorTop = anchor?.getBoundingClientRect().top;
       if (entries.lastElementChild && entries.lastElementChild.dataset.day === list.firstElementChild?.textContent) list.firstElementChild.remove();
       list.prepend(entries);
-      list.scrollTop = top + list.scrollHeight - height;
+      document.getElementById("chat-older").hidden = !this.before;
+      if (anchor) list.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
     } else if (mode === "replace") {
       list.replaceChildren(entries);
     } else {
