@@ -306,7 +306,6 @@ export class Transfers {
       $(id).hidden = count === 0;
     }
     $("dropzone").hidden = !shared;
-    document.querySelector(".file-note").hidden = !shared;
     $("file-search").placeholder = `Search ${label}…`;
     $("file-search").setAttribute("aria-label", `Search ${label}`);
     $("more-files").hidden = matches.length <= visible.length;
