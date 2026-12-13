@@ -139,3 +139,67 @@ test("stopping a screen share and reconnecting signaling preserves the call", {
     await browser.close();
   }
 });
+
+test("room dividers can move one pixel, reopen one pixel from an edge, and restore after reload", {
+  skip: !process.env.ROOMS_VIDEO_TEST_URL,
+}, async () => {
+  const { url, browser } = await videoFixture();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1250, height: 790 } });
+    await page.goto(url.href);
+    const divider = page.locator("#pane-divider");
+    const chat = page.locator("#chat-panel");
+    for (const [width, axis, forward] of [[1250, "width", "ArrowRight"], [640, "height", "ArrowDown"]]) {
+      await page.setViewportSize({ width, height: 790 });
+      await page.locator(axis === "width" ? "#pane-divider[aria-orientation=vertical]" : "#pane-divider[aria-orientation=horizontal]").waitFor();
+      const size = async () => Math.round((await chat.boundingBox())[axis]);
+      await divider.press("Home");
+      await divider.press(forward);
+      assert.equal(await size(), 1);
+      await divider.press("Shift+" + forward);
+      assert.equal(await size(), 11);
+      const rect = await divider.boundingBox();
+      const x = Math.round(rect.x + rect.width / 3), y = Math.round(rect.y + rect.height / 3);
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + (axis === "width" ? 126 : 0), y + (axis === "height" ? 126 : 0));
+      await page.mouse.up();
+      assert.equal(await size(), 137);
+      await page.reload();
+      await divider.waitFor();
+      assert.equal(await size(), 137);
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Call view fills the browser window and fullscreen can be toggled without leaving the call", {
+  skip: !process.env.ROOMS_VIDEO_TEST_URL,
+}, async () => {
+  const { url, browser } = await videoFixture();
+  try {
+    const page = await browser.newPage({ permissions: ["microphone"] });
+    await page.goto(url.href);
+    await page.locator("#join-voice").click();
+    await page.locator("#call-view").click();
+    const dialog = page.locator("#call-dialog");
+    assert.ok(await dialog.isVisible());
+    assert.ok(await dialog.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return !document.fullscreenElement && rect.width === innerWidth && rect.height === innerHeight;
+    }));
+    await page.getByRole("button", { name: "Enter fullscreen" }).click();
+    await page.waitForFunction(() => document.fullscreenElement?.id === "call-surface");
+    await page.locator("#deafen-voice").click();
+    await page.getByRole("button", { name: "Exit fullscreen" }).click();
+    await page.waitForFunction(() => !document.fullscreenElement);
+    assert.ok(await dialog.isVisible());
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#call #deafen-voice").getAttribute("aria-pressed"), "true");
+    assert.ok(await page.locator("#join-voice").isHidden());
+  } finally {
+    await browser.close();
+  }
+});

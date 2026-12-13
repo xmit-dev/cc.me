@@ -3,13 +3,39 @@ const $ = id => document.getElementById(id);
 // Keep the handle reachable at either limit.
 export function splitter(divider, container, defaultSize, storageKey, update) {
   let size = defaultSize;
+  let collapsedLabel = "";
   let grabOffset = 0;
   const vertical = () => divider.getAttribute("aria-orientation") === "vertical";
+  const dimension = () => vertical() ? "width" : "height";
+  const origin = () => vertical() ? "left" : "top";
+  const pointer = event => vertical() ? event.clientX : event.clientY;
+  // The collapsed handle is wider. Use the expanded track length when reopening it.
+  function trackLength() {
+    const handle = parseFloat(getComputedStyle(divider).getPropertyValue("--divider-thickness"));
+    return container.getBoundingClientRect()[dimension()] - handle;
+  }
+  function measure() {
+    if (!divider.getClientRects().length) return;
+    const bounds = container.getBoundingClientRect(), handle = divider.getBoundingClientRect();
+    const pixels = Math.round(handle[origin()] - bounds[origin()]);
+    divider.dataset.pixels = pixels + " px";
+    divider.setAttribute("aria-valuenow", pixels);
+    divider.setAttribute("aria-valuemax", Math.round(bounds[dimension()] - handle[dimension()]));
+    divider.setAttribute("aria-valuetext", collapsedLabel ? collapsedLabel + " collapsed" : pixels + " pixels");
+  }
+  const observer = new ResizeObserver(measure);
+  observer.observe(container);
+  observer.observe(divider);
   function render(value) {
-    size = Math.max(0, Math.min(100, Math.round(value)));
+    size = Math.max(0, Math.min(100, value));
     divider.classList.toggle("collapsed", size === 0 || size === 100);
-    divider.setAttribute("aria-valuenow", size);
-    update(size);
+    collapsedLabel = update(size);
+    measure();
+  }
+  function setPixels(position, available) {
+    if (available <= 0) return;
+    const pixels = Math.round(position);
+    render(position >= available || pixels >= available ? 100 : Math.max(0, pixels) / available * 100);
   }
   function save() {
     try { localStorage.setItem(storageKey(), String(size)); } catch {}
@@ -18,34 +44,40 @@ export function splitter(divider, container, defaultSize, storageKey, update) {
     let value = defaultSize;
     try {
       const saved = localStorage.getItem(storageKey());
-      if (saved !== null && /^\d{1,3}$/.test(saved)) value = Number(saved);
+      if (saved !== null && saved.trim() && Number.isFinite(Number(saved))) value = Number(saved);
     } catch {}
     render(value);
   }
   divider.onpointerdown = event => {
-    if (event.button !== 0) return;
-    const rect = divider.getBoundingClientRect();
-    grabOffset = vertical() ? event.clientX - rect.left : event.clientY - rect.top;
+    if (event.button !== 0 || !event.isPrimary) return;
+    grabOffset = pointer(event) - container.getBoundingClientRect()[origin()] - size / 100 * trackLength();
     divider.setPointerCapture(event.pointerId);
+    divider.toggleAttribute("data-dragging", true);
     document.body.classList.add("resizing");
   };
   divider.onpointermove = event => {
     if (!divider.hasPointerCapture(event.pointerId)) return;
     const bounds = container.getBoundingClientRect();
-    const x = vertical();
-    const handle = x ? divider.offsetWidth : divider.offsetHeight;
-    const available = (x ? bounds.width : bounds.height) - handle;
-    if (available <= 0) return;
-    const position = (x ? event.clientX - bounds.left : event.clientY - bounds.top) - Math.min(grabOffset, handle);
-    render(position <= 12 ? 0 : position >= available - 12 ? 100 : 100 * position / available);
+    setPixels(pointer(event) - bounds[origin()] - grabOffset, trackLength());
   };
-  divider.onlostpointercapture = () => { document.body.classList.remove("resizing"); save(); };
+  divider.onlostpointercapture = () => {
+    divider.removeAttribute("data-dragging");
+    document.body.classList.remove("resizing");
+    save();
+  };
   divider.onkeydown = event => {
     const less = vertical() ? "ArrowLeft" : "ArrowUp";
     const more = vertical() ? "ArrowRight" : "ArrowDown";
-    const next = { [less]: size - 5, [more]: size + 5, Home: 0, End: 100, Enter: defaultSize }[event.key];
-    if (next === undefined) return;
-    event.preventDefault(); render(next); save();
+    if (event.key === less || event.key === more) {
+      const available = trackLength();
+      const step = event.shiftKey ? 10 : 1;
+      setPixels(size / 100 * available + (event.key === less ? -step : step), available);
+    } else if (event.key === "Home") render(0);
+    else if (event.key === "End") render(100);
+    else if (event.key === "Enter") render(defaultSize);
+    else return;
+    event.preventDefault();
+    save();
   };
   function reset() { render(defaultSize); save(); }
   divider.ondblclick = reset;
@@ -63,8 +95,8 @@ export function workspacePanels(changed) {
     work.style.setProperty("--chat-track", size + "fr");
     work.style.setProperty("--files-track", (100 - size) + "fr");
     $("divider-label").textContent = collapsed;
-    paneDivider.setAttribute("aria-valuetext", collapsed ? collapsed + " collapsed" : "Text chat " + size + "%");
     changed();
+    return collapsed;
   });
   const video = splitter(videoDivider, layout, 20, () => "cc.me video height", size => {
     layout.style.setProperty("--video-track", size + "fr");
@@ -72,8 +104,8 @@ export function workspacePanels(changed) {
     layout.dataset.videoSize = size;
     const label = size === 0 ? "Video feeds" : size === 100 ? "Text chat and Files" : "";
     $("video-divider-label").textContent = label;
-    videoDivider.setAttribute("aria-valuetext", label ? label + " collapsed" : "Video " + size + "%");
     changed();
+    return label;
   });
   function restorePanes() {
     paneDivider.setAttribute("aria-orientation", wide.matches ? "vertical" : "horizontal");

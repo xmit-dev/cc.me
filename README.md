@@ -51,8 +51,9 @@ completed browser-storage download after saving it to reclaim its disk space.
 above, and stack on smaller screens. Drag the divider between them to resize
 or drag it to either edge to collapse a panel. When a camera or display is
 visible, drag the divider below the feeds to give video more or less space.
-Both dividers support arrow keys, Home/End to collapse, and Enter or a
-double-click to reset. The browser remembers the wide and stacked splits
+Focus a divider and use the arrow keys to adjust it by one pixel, or hold
+Shift for ten. Home and End collapse a panel. Enter or a double-click resets
+the split. The browser remembers the wide and stacked splits
 independently, as well as the video height. Select **End-to-end encrypted** to see the room’s privacy details.
 
 Text chat shows timestamps, nicknames, and a live participant list. Type
@@ -80,9 +81,10 @@ browser’s display picker. The camera and display can run together. Sharing
 ends when you stop it in Rooms, stop capture in the browser, or leave the
 call. A signaling reconnect automatically restores the call for admitted
 participants, preserving microphone, camera, and deafen settings. Screen sharing sends video only.
-**Call view** fills the screen with a gallery or active-speaker layout. Move
-the pointer, tap, or use Tab to reach the call controls. The exit button and
-Escape return to the room while the call continues.
+**Call view** fills the browser window. The expand button in the top right enters
+fullscreen. Use it again to return to the window, or close Call view to return
+to the room and stay on the call. Move the pointer, tap, or use Tab to reach
+the call controls and switch between speaker and gallery layouts.
 Shared screens have their own resizable pane. Choose the presenter from the
 screen dropdown when several people share. The choice follows you between
 the room and Call view, even when the speaker changes. Click a participant to

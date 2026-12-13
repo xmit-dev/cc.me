@@ -32,7 +32,7 @@ function mediaPanes(id) {
     root.dataset.screenSize = size;
     const collapsed = size === 0 ? "Screen" : size === 100 ? "People" : "";
     divider.textContent = collapsed;
-    divider.setAttribute("aria-valuetext", collapsed ? collapsed + " collapsed" : "Shared screen " + size + "%");
+    return collapsed;
   });
   function restore() {
     divider.setAttribute("aria-orientation", narrow.matches ? "horizontal" : "vertical");
@@ -59,8 +59,10 @@ const callView = mediaPanes("call-panes");
 
 // Keep one set of controls so media state and keyboard shortcuts work in both views.
 const callDialog = $("call-dialog");
+const callSurface = $("call-surface");
+const fullscreenButton = $("toggle-fullscreen");
+let switchingFullscreen = false;
 let hideControlsTimer;
-let fullscreenSession;
 function revealCallControls() {
   callDialog.toggleAttribute("data-show-controls", true);
   clearTimeout(hideControlsTimer);
@@ -70,30 +72,16 @@ callDialog.addEventListener("pointermove", revealCallControls);
 callDialog.addEventListener("pointerdown", revealCallControls, true);
 callDialog.addEventListener("keydown", revealCallControls);
 
-async function openCallView() {
-  if (fullscreenSession || callDialog.open) return false;
-  const session = fullscreenSession = { native: false };
-  if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-    try {
-      await document.documentElement.requestFullscreen();
-      session.native = true;
-    } catch { /* Use the full-viewport dialog where browser fullscreen is unavailable. */ }
-  }
-  if (fullscreenSession !== session) {
-    if (session.native && !fullscreenSession && document.fullscreenElement === document.documentElement) document.exitFullscreen().catch(() => {});
-    return false;
-  }
-  // Put the modal above the fullscreen element, including in WebKit's top layer.
+function openCallView() {
+  if (callDialog.open) return;
+  fullscreenButton.hidden = !document.fullscreenEnabled || !callSurface.requestFullscreen;
   $("fullscreen-tools").prepend($("call-controls"));
   $("fullscreen-tools").append($("media-notices"));
   callDialog.showModal();
-  return true;
+  revealCallControls();
 }
 function closeCallView() {
-  const session = fullscreenSession;
-  if (!session && !callDialog.open) return;
-  fullscreenSession = null;
-  if (session?.native && document.fullscreenElement === document.documentElement) document.exitFullscreen().catch(() => {});
+  if (document.fullscreenElement === callSurface) document.exitFullscreen().catch(() => {});
   if (callDialog.open) callDialog.close();
   clearTimeout(hideControlsTimer);
   callDialog.removeAttribute("data-show-controls");
@@ -103,8 +91,32 @@ function closeCallView() {
     if (!$("room-toolbar").hidden) ($("call-controls").hidden ? $("join-voice") : $("call-view")).focus({ preventScroll: true });
   }
 }
+fullscreenButton.onclick = async () => {
+  if (switchingFullscreen) return;
+  switchingFullscreen = true;
+  try {
+    if (document.fullscreenElement === callSurface) await document.exitFullscreen();
+    else await callSurface.requestFullscreen();
+  } catch {
+    $("media-error").textContent = "Your browser couldn’t switch fullscreen mode.";
+  } finally {
+    switchingFullscreen = false;
+  }
+};
+callDialog.addEventListener("cancel", event => {
+  if (document.fullscreenElement === callSurface) {
+    event.preventDefault();
+    document.exitFullscreen().catch(() => {});
+  }
+});
 document.addEventListener("fullscreenchange", () => {
-  if (fullscreenSession?.native && !document.fullscreenElement) closeCallView();
+  const active = document.fullscreenElement === callSurface;
+  const label = active ? "Exit fullscreen" : "Enter fullscreen";
+  fullscreenButton.title = label;
+  fullscreenButton.setAttribute("aria-label", label);
+  fullscreenButton.querySelector("use").setAttribute("href", active ? "#i-contract" : "#i-expand");
+  if (callDialog.open) revealCallControls();
+  else if (active) document.exitFullscreen().catch(() => {});
 });
 callDialog.addEventListener("close", () => { if (!callDialog.open) closeCallView(); });
 
@@ -177,7 +189,7 @@ export class RoomMedia {
     for (const picker of [stageView.picker, callView.picker]) {
       picker.onchange = () => { this.selectedScreen = picker.value; this.render(); };
     }
-    $("call-view").onclick = async () => { if (await openCallView()) this.render(); };
+    $("call-view").onclick = () => { openCallView(); this.render(); };
     dialog.onclose = () => {
       if (!dialog.open) this.syncTiles(this.gallery, callView, new Map(), new Map());
     };
