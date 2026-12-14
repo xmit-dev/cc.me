@@ -246,7 +246,7 @@ dialog p, .entry p { color: var(--muted); font-size: 14px; line-height: 1.55; ma
 .qr-wrap { display: grid; place-items: center; }
 #room-qr { width: min(180px, 100%); height: auto; image-rendering: pixelated; }
 dialog label, #join-room label { display: block; font-size: 13px; font-weight: 600; margin-block: 12px 6px; }
-#room-link, #room-name, #title-input { width: 100%; min-width: 0; color: var(--ink); background: var(--soft); border: 1px solid var(--border); border-radius: 6px; padding: 10px; }
+#room-link, #join-room-id, #title-input { width: 100%; min-width: 0; color: var(--ink); background: var(--soft); border: 1px solid var(--border); border-radius: 6px; padding: 10px; }
 #room-link { font: 12px var(--mono); }
 .invite-actions, .input-row { gap: 8px; }
 .invite-actions { margin-top: 12px; }
@@ -265,7 +265,7 @@ dialog label, #join-room label { display: block; font-size: 13px; font-weight: 6
   .chat-stream { font-size: 13px; }
   #chat-form { padding: 4px 5px; }
   .drop-desktop { display: none; } .drop-touch { display: inline; }
-  .composer textarea, .identity input:focus, #room-name { font-size: 16px; }
+  .composer textarea, .identity input:focus, #join-room-id { font-size: 16px; }
 }
 @media (max-width: 405px) {
   .chat-stream { --time-width: 30px; }

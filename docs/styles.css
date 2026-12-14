@@ -617,7 +617,7 @@ input:disabled {
   padding: 0.2rem 0.25rem 0.2rem 0.8rem;
 }
 #front-room-join > span { color: var(--m); font-family: ui-monospace, monospace; }
-#front-room-name {
+#front-room-id {
   flex: 1;
   min-width: 0;
   padding: 0.45rem 0;

@@ -132,21 +132,21 @@ async function openRoom() {
   if (!fragment) return;
   try {
     const moderated = fragment.startsWith("mod/");
-    const name = moderated ? fragment.slice(4) : fragment;
-    const seed = await roomSeed(name);
+    const secret = moderated ? fragment.slice(4) : fragment;
+    const seed = await roomSeed(secret);
     const setup = moderated ? await roomMaterial(seed, "moderated room setup") : null;
     const roomId = moderated ? base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", setup))) : base64url(await roomMaterial(seed, "room identifier"));
-    const title = await roomTitle(name, seed);
+    const title = await roomTitle(secret, seed);
     const purposes = moderated ? ["moderated signaling", "moderated chat", "moderated room title", "moderation"] : ["signaling", "chat", "room title"];
     const [signalKey, chatKey, titleKey, accessKey] = await Promise.all(purposes.map(async purpose =>
       crypto.subtle.importKey("raw", await roomMaterial(seed, purpose), "AES-GCM", false, ["encrypt", "decrypt"]),
     ));
     const videoKey = await roomMaterial(seed, moderated ? "moderated video forwarding" : "video forwarding");
     if (opening !== generation) return;
-    const generated = /^[A-Za-z0-9_-]{43}$/.test(name);
+    const generated = /^[A-Za-z0-9_-]{43}$/.test(secret);
     const titles = roomTitleEditor = new RoomTitle(titleKey, title, !generated, (previous, data) => {
       if (moderated) return access.post("set_title", { previous, data });
-      return room.chat.mutate({ type: "set_title", previous, data }, "The title changed. Reopen the editor to edit the current title.");
+      return room.chat.mutate({ type: "set_title", previous, data }, "The room name changed. Reopen the editor to edit the current name.");
     });
     function mount() {
       if (opening !== generation || room) return;
@@ -183,12 +183,12 @@ async function openRoom() {
       rtc.nickname = $("chat-nickname").value.trim() || "Guest";
       const media = new RoomMedia(rtc, access, members => chat.refreshAuthorCodes(members));
       room = { rtc, chat, followChat: true, media, transfers: new Transfers(rtc, roomId) };
-      $("room-privacy").textContent = moderated ? "The invite contains the encryption key. Admission requires admin approval." : generated
-        ? "The invite link is the only key to this room."
-        : "The name in the invite link is the encryption key. Anyone who knows or guesses it can join.";
-      $("invite-privacy").textContent = moderated ? "This invite contains the room’s encryption key. An admin must approve new members." : generated
-        ? "The link and QR code contain the room’s only secret. Anyone with either can join and read saved chat."
-        : "The name in this invite is the room’s only secret. Anyone who knows or guesses it can join and read saved chat.";
+      $("room-privacy").textContent = moderated
+        ? "The invite contains the room ID. Admission requires admin approval."
+        : "Your browser derives the encryption keys from the room ID. Anyone who knows or guesses it can join.";
+      $("invite-privacy").textContent = moderated
+        ? "This invite contains the room ID. An admin must approve new members."
+        : "The link and QR code contain the room ID. Anyone with the ID can join and read saved chat.";
       $("room-toolbar").hidden = false;
       $("shared-files").replaceChildren();
       $("chat-empty").hidden = false;
@@ -313,8 +313,8 @@ $("create-room").onclick = () => {
 };
 $("join-room").onsubmit = event => {
   event.preventDefault();
-  const name = $("room-name").value.trim();
-  if (name) location.hash = `#${name}`;
+  const roomId = $("join-room-id").value.trim();
+  if (roomId) location.hash = `#${roomId}`;
 };
 $("share-room").hidden = !navigator.share;
 $("share-room").onclick = async () => {

@@ -47,7 +47,7 @@
       <div class="wrap topbar-inner">
         <div class="room-heading">
           <div class="brand-path"><a class="brand" href="/" aria-label="cc.me home">cc.me</a><span class="slash" aria-hidden="true">/</span><a class="rooms-home" href="/rooms"><svg class="icon" aria-hidden="true"><use href="#i-rooms"/></svg>Rooms</a></div>
-          <h1 class="channel-title"><span id="channel-hash" class="channel-hash" aria-hidden="true">#</span><span id="room-title" dir="auto">Room</span><button type="button" class="icon-button" id="edit-title" aria-label="Edit room title" title="Edit room title" aria-haspopup="dialog" hidden><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></button></h1>
+          <h1 class="channel-title"><span id="channel-hash" class="channel-hash" aria-hidden="true">#</span><span id="room-title" dir="auto">Room</span><button type="button" class="icon-button" id="edit-title" aria-label="Edit room name" title="Edit room name" aria-haspopup="dialog" hidden><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></button></h1>
         </div>
         <div id="room-toolbar" hidden>
           <div class="room-meta">
@@ -88,14 +88,14 @@
         <p>Share files, chat, and make video calls with anyone who has the room link.</p>
         <div class="privacy-note">
           <strong>Room privacy</strong>
-          <p>Your browser derives the encryption keys from the room name or invite link. Anyone who knows an open room’s name or link can join and read saved chat.</p>
+          <p>Your browser derives the encryption keys from the room ID in the invite link. Anyone with an open room’s ID or invite link can join and read saved chat.</p>
           <p>Moderated rooms also require approval from an admin.</p>
         </div>
         <button type="button" class="button primary" id="create-room">Create a room<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
         <button type="button" class="button" id="create-moderated">Create a moderated room<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
         <form id="join-room">
-          <label for="room-name">Join a named room</label>
-          <div class="input-row"><input id="room-name" aria-label="Room name" placeholder="Room name" required /><button class="button" type="submit">Join</button></div>
+          <label for="join-room-id">Room ID</label>
+          <div class="input-row"><input id="join-room-id" required /><button class="button" type="submit">Join</button></div>
         </form>
       </section>
       <p id="room-error" class="notice" role="alert" hidden></p>
@@ -224,9 +224,9 @@
         </dialog>
         <dialog id="title-dialog" aria-labelledby="title-heading">
           <form id="title-form">
-            <div class="dialog-heading"><h2 id="title-heading">Room title</h2></div>
-            <p id="title-hint">Everyone with the invite can see this title. Clear it to use the original room label.</p>
-            <input id="title-input" aria-label="Room title" aria-describedby="title-hint" maxlength="120" dir="auto" />
+            <div class="dialog-heading"><h2 id="title-heading">Room name</h2></div>
+            <p id="title-hint">Everyone with the invite can see this name. Renaming the room keeps the same room ID and invite link. Clear the name to restore the default.</p>
+            <input id="title-input" aria-label="Room name" aria-describedby="title-hint" maxlength="120" dir="auto" />
             <div class="invite-actions"><button type="submit" class="button primary" id="save-title">Save</button><button type="button" class="button" id="cancel-title">Cancel</button></div>
             <p id="title-error" class="notice" role="status"></p>
           </form>

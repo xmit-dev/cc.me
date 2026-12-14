@@ -108,9 +108,10 @@ click a participant in the roster to confirm a kick. Nicknames can change
 without changing which membership the kick targets. Admins can also delete
 any message using its trash button and the inline confirmation.
 
-In an open room, the name or generated invite fragment is the only access secret. Anyone
-who knows or guesses it can join and read saved chat. The browser derives a
-room identifier and separate encryption keys from this secret. Flower stores encrypted text history and relays short-lived
+In an open room, the room ID is the only access secret. It appears after `#` in
+the invite link. Anyone who knows or guesses it can join and read saved chat.
+The browser derives a separate server identifier and encryption keys from the
+room ID. Flower stores encrypted text history and relays short-lived
 encrypted WebRTC signaling. Browsers exchange file lists, file contents, live nicknames,
 voice activity, audio, and video over WebRTC. Each browser connects to up to
 seven others. ICE uses cluster STUN and falls back to authenticated TURN over
@@ -167,10 +168,10 @@ package path and `CHROMIUM_EXECUTABLE` can select the browser binary.
 
 Anyone in an open room can wipe its text history. In a moderated room, only a signed-in admin can wipe it.
 
-The pencil beside the room heading sets a shared, end-to-end encrypted title.
-The original invite and room key keep working after a title change. Anyone in
-an open room can edit its title. In moderated rooms, admins can edit it and
-people in the lobby can see it. Clearing the title restores the original label.
+The pencil beside the room heading sets a shared, end-to-end encrypted room
+name. Renaming a room keeps the same room ID and invite link. Anyone in an open
+room can edit its name. In moderated rooms, admins can edit it and people in
+the lobby can see it. Clearing the name restores the default label.
 
 Choose **Create a moderated room** to register the first admin passkey. Share
 the invite after registration. Guests choose a nickname and request admission.

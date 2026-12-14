@@ -46,17 +46,17 @@
           </div>
           <form id="front-room-join" action="/rooms">
             <span aria-hidden="true">#</span>
-            <input id="front-room-name" aria-label="Room name" placeholder="Room name" required />
+            <input id="front-room-id" aria-label="Room ID" placeholder="Room ID" required />
             <button type="submit">Join</button>
           </form>
         </div>
         <script>
           document.getElementById("front-room-join").addEventListener("submit", event => {
             event.preventDefault();
-            const name = document.getElementById("front-room-name").value.trim();
-            if (name) {
+            const roomId = document.getElementById("front-room-id").value.trim();
+            if (roomId) {
               const room = new URL("/rooms", location.origin);
-              room.hash = `#${name}`;
+              room.hash = `#${roomId}`;
               location.assign(room);
             }
           });

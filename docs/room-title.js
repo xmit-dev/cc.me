@@ -57,7 +57,7 @@ export class RoomTitle {
     this.saving = true;
     $("save-title").disabled = true;
     try {
-      if (previous !== this.data) throw new Error("The title changed. Reopen the editor to edit the current title.");
+      if (previous !== this.data) throw new Error("The room name changed. Reopen the editor to edit the current name.");
       if (text !== this.text) {
         const data = await encrypt(this.key, ["title", text]);
         if (this.closed || !this.editable) return;
