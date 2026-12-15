@@ -1,13 +1,19 @@
 // One encrypted RTP publication per source. Chat, audio and file transfers use the peer mesh.
 async function encryptedRelay(sdk, key, session) {
-  const provider = new sdk.ExternalE2EEKeyProvider();
-  await provider.setKey(key.buffer);
+  const provider = session.provider = new sdk.ExternalE2EEKeyProvider();
+  await installKey(session, key);
   const worker = session.worker = new Worker(new URL("./livekit/worker.js", import.meta.url));
   return session.relay = new sdk.Room({
     encryption: { keyProvider: provider, worker },
     publishDefaults: { videoCodec: "vp8", simulcast: false, backupCodec: false },
     disconnectOnPageLeave: false,
   });
+}
+
+function installKey(session, key) {
+  // Preview setup and a moderation update can reach the same provider together.
+  session.keyWrite = (session.keyWrite || Promise.resolve()).then(() => session.provider.setKey(key.buffer));
+  return session.keyWrite;
 }
 
 function disconnect(session) {
@@ -20,8 +26,33 @@ export class VideoBroker {
   constructor(rtc, ticket, key) {
     this.rtc = rtc;
     this.ticket = ticket;
-    this.key = key;
+    this.key = this.roomKey = key;
     this.streams = new Map();
+  }
+
+  async setAccess(access) {
+    const previous = this.access;
+    if (previous?.epoch === access.epoch && previous.legacy === access.legacy) return;
+    const call = this.call;
+    try {
+      // The server only gives the new salt to admitted members. A former member
+      // with the room link and an old SFU token cannot derive the next media key.
+      if (access.legacy) this.key = this.roomKey;
+      else {
+        const key = await crypto.subtle.importKey("raw", this.roomKey, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+        this.key = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode("media admission " + access.epoch)));
+      }
+      this.access = access;
+      if (!this.call) return;
+      if (!previous || previous.legacy || access.legacy) {
+        this.join();
+      } else {
+        await Promise.all([this.call, this.call.preview].filter(s => s?.provider).map(s => installKey(s, this.key)));
+      }
+    } catch (error) {
+      if (call && this.call === call) this.leave();
+      throw error;
+    }
   }
 
   async join(retrying = false) {
@@ -96,6 +127,18 @@ export class VideoBroker {
   }
 
   subscribe() {
+    if (this.access && this.identity) {
+      const subscribers = ["preview-" + this.identity];
+      for (const peer of this.rtc.peers.values()) {
+        if (peer.member && peer.ready && peer.voice && peer.brokerId) subscribers.push(peer.brokerId);
+      }
+      const signature = subscribers.join(",");
+      if (this.call.subscribers !== signature) {
+        this.call.relay.localParticipant.setTrackSubscriptionPermissions(false,
+          subscribers.map(participantIdentity => ({ participantIdentity, allowAll: true })));
+        this.call.subscribers = signature;
+      }
+    }
     for (const p of this.call?.relay?.remoteParticipants.values() || []) {
       for (const pub of p.videoTrackPublications.values()) {
         const wanted = pub.isEncrypted && this.accepts(p.identity, pub.source);

@@ -66,6 +66,10 @@ export class RoomChat {
         if (this.socket !== socket) return;
         const message = JSON.parse(data);
         if (typeof message.videoBroker === "boolean") this.videoBroker = message.videoBroker;
+        if (message.mediaAccess) {
+          await this.events.access(message.removedMembers || [], message.mediaAccess);
+          if (this.socket !== socket) return;
+        }
         if (Array.isArray(message.iceServers)) this.events.ice(message.iceServers);
         if (Object.hasOwn(message, "title")) await this.events.title(message.title);
         if (Array.isArray(message.history)) {

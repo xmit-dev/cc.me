@@ -7,6 +7,7 @@ use axum::{
     routing::post,
 };
 use cc_me::storage::{Record, Write, unix_seconds};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 use webauthn_rs::prelude::*;
 
@@ -102,6 +103,8 @@ enum Role {
 #[derive(Serialize, Deserialize)]
 struct Person {
     id: Uuid,
+    // Older memberships used the member ID itself to authenticate signaling.
+    admission: Option<Uuid>,
     label: String,
     role: Role,
     agreed: Option<Uuid>,
@@ -115,6 +118,8 @@ struct Policy {
     code: Option<String>,
     revision: Option<Uuid>,
     epoch: Uuid,
+    #[serde(default)]
+    legacy_video: bool,
 }
 impl Policy {
     fn member(&self, id: Uuid) -> Option<&Person> {
@@ -436,10 +441,12 @@ async fn access(
                         code: None,
                         revision: None,
                         epoch: Uuid::new_v4(),
+                        legacy_video: false,
                     });
                     if creating {
                         p.people.push(Person {
                             id,
+                            admission: Some(Uuid::new_v4()),
                             label,
                             role: Role::Nominated,
                             agreed: None,
@@ -524,6 +531,7 @@ async fn access(
                         }
                         p.people.push(Person {
                             id,
+                            admission: Some(Uuid::new_v4()),
                             label,
                             role: Role::Waiting,
                             agreed: accepted,
@@ -594,8 +602,9 @@ async fn access(
                         }
                         _ => return Err(conflict()),
                     }
-                    if action == "kick" || role == Role::Admin {
-                        // Renew all peer connections so an evicted WebRTC peer loses live channels as well as relay access.
+                    if action == "kick" && role != Role::Waiting {
+                        // Only a previously admitted member could know the current media key.
+                        p.legacy_video = false;
                         let ek = epoch_key(&room);
                         let previous = db.get(&ek).await.map_err(unavailable)?;
                         p.epoch = Uuid::new_v4();
@@ -639,29 +648,133 @@ fn reply(value: Value, cookie: Option<String>) -> Response {
 pub(super) struct Grant {
     room: String,
     session: Session,
-    pub(super) epoch: Uuid,
+    admission: Uuid,
+    continuous: bool,
+    version: String,
+    members: BTreeMap<Uuid, Uuid>,
+    epoch: Uuid,
+    legacy_video: bool,
 }
+
 impl Grant {
+    fn new(
+        room: String,
+        session: Session,
+        continuous: bool,
+        policy: &Policy,
+        version: String,
+    ) -> Option<Self> {
+        if !policy.admitted(&session) {
+            return None;
+        }
+        let admission = policy.member(session.id)?.admission.unwrap_or(session.id);
+        Some(Self {
+            room,
+            session,
+            continuous,
+            admission,
+            version,
+            members: Self::members(policy),
+            epoch: policy.epoch,
+            legacy_video: policy.legacy_video,
+        })
+    }
+
+    fn members(policy: &Policy) -> BTreeMap<Uuid, Uuid> {
+        policy
+            .people
+            .iter()
+            .filter(|p| p.role != Role::Waiting)
+            .map(|p| (p.admission.unwrap_or(p.id), p.id))
+            .collect()
+    }
+
     pub fn member(&self) -> Uuid {
         self.session.id
     }
-    pub fn watch_key(&self) -> String {
-        epoch_key(&self.room)
+    pub fn admission(&self) -> Uuid {
+        self.admission
     }
-    pub async fn valid(&self, db: &Store) -> Result<bool, flower_client::FlowerError> {
+    pub fn signal_member(&self, admission: Uuid) -> Option<Uuid> {
+        self.members.get(&admission).copied()
+    }
+
+    // Modern clients keep their relay connection and rotate its E2EE key.
+    // Legacy clients only understand a fresh, isolated relay room.
+    pub fn relay_epoch(&self) -> Uuid {
+        if self.legacy_video || !self.continuous {
+            self.epoch
+        } else {
+            Uuid::nil()
+        }
+    }
+    pub fn media(&self) -> Option<Value> {
+        self.continuous
+            .then(|| json!({"epoch":self.epoch, "legacy":self.legacy_video}))
+    }
+    pub fn watch_key(&self) -> String {
+        policy_key(&self.room)
+    }
+
+    fn still_admitted(&self, policy: &Policy) -> bool {
+        policy.admitted(&self.session)
+            && policy
+                .member(self.member())
+                .is_some_and(|p| p.admission.unwrap_or(p.id) == self.admission)
+            && (self.continuous || self.epoch == policy.epoch)
+    }
+
+    pub async fn refresh(
+        &mut self,
+        db: &Store,
+        socket: &mut WebSocket,
+    ) -> Result<bool, flower_client::FlowerError> {
         if self.session.until <= unix_seconds() {
             return Ok(false);
         }
-        let Some(record) = db.get(&policy_key(&self.room)).await? else {
+        let Some(record) = db.get(&self.watch_key()).await? else {
             return Ok(false);
         };
+        if record.version == self.version {
+            return Ok(true);
+        }
         let policy: Policy = record.decode()?;
-        Ok(policy.epoch == self.epoch && policy.admitted(&self.session))
+        if !self.still_admitted(&policy) {
+            return Ok(false);
+        }
+        let members = Self::members(&policy);
+        let removed: Vec<_> = self
+            .members
+            .iter()
+            .filter(|(key, _)| !members.contains_key(key))
+            .map(|(_, id)| *id)
+            .collect();
+        let media_changed = self.epoch != policy.epoch || self.legacy_video != policy.legacy_video;
+        self.members = members;
+        self.epoch = policy.epoch;
+        self.legacy_video = policy.legacy_video;
+        self.version = record.version;
+        if self.continuous && (media_changed || !removed.is_empty()) {
+            return Ok(send_json(
+                socket,
+                json!({"removedMembers":removed, "mediaAccess":self.media()}),
+            )
+            .await);
+        }
+        Ok(true)
     }
 }
+
+#[derive(Deserialize, Default)]
+struct SocketOptions {
+    #[serde(default)]
+    continuity: bool,
+}
+
 async fn socket(
     State(svc): State<RoomService>,
     Path(room): Path<String>,
+    axum::extract::Query(options): axum::extract::Query<SocketOptions>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Answer<Response> {
@@ -669,22 +782,33 @@ async fn socket(
     let b = browser(&svc.db, &room, &headers)
         .await?
         .ok_or_else(denied)?;
-    let policy: Policy = svc
+    let key = policy_key(&room);
+    let record = svc
         .db
-        .get(&policy_key(&room))
+        .get(&key)
         .await
         .map_err(unavailable)?
-        .ok_or_else(denied)?
-        .decode()
-        .map_err(unavailable)?;
+        .ok_or_else(denied)?;
+    let mut policy: Policy = record.decode().map_err(unavailable)?;
     if !policy.admitted(&b.session) {
         return Err(denied());
     }
-    let grant = Grant {
-        room: room.clone(),
-        epoch: policy.epoch,
-        session: b.session,
-    };
+    if !options.continuity && !policy.legacy_video && svc.broker.is_some() {
+        policy.legacy_video = true;
+        commit(
+            &svc.db,
+            vec![Write::put(&key, Some(&record), &policy, None).map_err(unavailable)?],
+        )
+        .await?;
+    }
+    let grant = Grant::new(
+        room.clone(),
+        b.session,
+        options.continuity,
+        &policy,
+        record.version,
+    )
+    .ok_or_else(denied)?;
     Ok(upgrade(svc, format!("mod/{room}"), ws, Some(grant)))
 }
 
@@ -721,6 +845,7 @@ mod tests {
             title: None,
             people: vec![Person {
                 id: admin,
+                admission: None,
                 label: "encrypted".into(),
                 role: Role::Admin,
                 agreed: None,
@@ -730,6 +855,7 @@ mod tests {
             code: Some("encrypted rules".into()),
             revision: Some(Uuid::new_v4()),
             epoch: Uuid::new_v4(),
+            legacy_video: false,
         };
         let (a, ac) = new_session(&room, admin, Some(elevation), true).unwrap();
         let (b, bc) = new_session(&room, guest, None, true).unwrap();
@@ -857,7 +983,7 @@ mod tests {
         call(
             &bc,
             Command::Request {
-                label,
+                label: label.clone(),
                 accepted: revised.revision,
             },
         )
@@ -927,16 +1053,20 @@ mod tests {
         call(&ac, Command::Wipe).await.unwrap();
         assert!(history().await.unwrap().messages.is_empty());
 
-        let grant = Grant {
-            room: room.clone(),
-            session: Session {
-                id: guest,
-                elevation: None,
-                until: unix_seconds() + 120,
-            },
-            epoch: policy.epoch,
+        let latest = db.get(&policy_key(&room)).await.unwrap().unwrap();
+        let session = Session {
+            id: guest,
+            elevation: None,
+            until: unix_seconds() + 120,
         };
-        assert!(grant.valid(&db).await.unwrap());
+        let grant = Grant::new(
+            room.clone(),
+            session,
+            true,
+            &latest.decode().unwrap(),
+            latest.version,
+        )
+        .unwrap();
         call(
             &ac,
             Command::Decide {
@@ -947,7 +1077,43 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(!grant.valid(&db).await.unwrap());
+        let kicked: Policy = db
+            .get(&policy_key(&room))
+            .await
+            .unwrap()
+            .unwrap()
+            .decode()
+            .unwrap();
+        assert!(!grant.still_admitted(&kicked));
+        assert_ne!(kicked.epoch, grant.epoch);
+        call(
+            &bc,
+            Command::Request {
+                label: label.clone(),
+                accepted: revised.revision,
+            },
+        )
+        .await
+        .unwrap();
+        call(
+            &ac,
+            Command::Decide {
+                action: "approve".into(),
+                person: guest,
+                revision: revised.revision,
+            },
+        )
+        .await
+        .unwrap();
+        let readmitted: Policy = db
+            .get(&policy_key(&room))
+            .await
+            .unwrap()
+            .unwrap()
+            .decode()
+            .unwrap();
+        assert!(readmitted.admitted(&grant.session));
+        assert!(!grant.still_admitted(&readmitted));
         assert_eq!(
             call(
                 &ac,

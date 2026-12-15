@@ -153,12 +153,16 @@ async function openRoom() {
       const files = new Map();
       const membership = access;
       const chat = new RoomChat(roomId, chatKey, {
-        path: moderated ? `/rooms/access/${roomId}/socket` : undefined,
+        path: moderated ? `/rooms/access/${roomId}/socket?continuity=true` : undefined,
         changed: renderChat,
         title: data => { if (!moderated) return titles.receive(data); },
         nickname: () => rtc.nickname,
         ice: servers => rtc.setIceServers(servers),
         signal: (data, member) => rtc.receive(data, member),
+        access: async (removed, media) => {
+          await rtc.removeMembers(removed);
+          await rtc.videoBroker.setAccess(media);
+        },
         deleteMessage: moderated ? (id, revision) => membership.post("delete_message", {id, revision}) : null,
         messages: async (records, mode) => {
           const log = $("chat-log");

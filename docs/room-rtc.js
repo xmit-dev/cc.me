@@ -173,6 +173,19 @@ export class RoomConnections {
     }).catch(() => {});
   }
 
+  async removeMembers(removed) {
+    if (!removed.length) return;
+    // Finish earlier authenticated signals before pruning their peer connections.
+    await this.incoming;
+    for (const [id, peer] of this.peers) {
+      if (removed.includes(peer.member)) {
+        peer.stop();
+        this.peers.delete(id);
+      }
+    }
+    this.changed();
+  }
+
   filesChanged(keys) {
     for (const peer of this.peers.values()) if (peer.ready) peer.queueOffers(keys);
     this.catalogChanged();

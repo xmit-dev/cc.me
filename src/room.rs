@@ -409,11 +409,11 @@ async fn room_socket(
     room: String,
     turn_key: Option<Arc<ring::hmac::Key>>,
     broker: Option<Arc<broker::Broker>>,
-    grant: Option<moderation::Grant>,
+    mut grant: Option<moderation::Grant>,
 ) -> Result<(), flower_client::FlowerError> {
-    let mut privileges = if let Some(grant) = &grant {
+    let mut privileges = if let Some(grant) = &mut grant {
         let watch = db.watch_version(&grant.watch_key()).await?;
-        if !grant.valid(&db).await? {
+        if !grant.refresh(&db, &mut socket).await? {
             return Ok(());
         }
         Some(watch)
@@ -427,7 +427,7 @@ async fn room_socket(
     let identity = uuid::Uuid::new_v4();
     if !send_json(
         &mut socket,
-        json!({ "title": history.title, "videoBroker": broker.is_some(), "history": history.messages, "before": history.before, "iceServers": ice_servers(turn_key.as_deref()) }),
+        json!({ "title": history.title, "videoBroker": broker.is_some(), "mediaAccess": grant.as_ref().and_then(|g| g.media()), "history": history.messages, "before": history.before, "iceServers": ice_servers(turn_key.as_deref()) }),
     )
     .await
     {
@@ -446,7 +446,7 @@ async fn room_socket(
             revoked = async { privileges.as_mut().unwrap().next().await }, if privileges.is_some() => {
                 let Some(update) = revoked else { break };
                 update?;
-                if !grant.as_ref().unwrap().valid(&db).await? { break; }
+                if !grant.as_mut().unwrap().refresh(&db, &mut socket).await? { break; }
             }
             inbound = socket.recv() => {
                 seen = Instant::now();
@@ -457,7 +457,7 @@ async fn room_socket(
                 match inbound {
                     Some(Ok(Message::Text(text))) if frames < 128 => {
                         frames += 1;
-                        if let Some(grant) = &grant && !grant.valid(&db).await? { break; }
+                        if let Some(grant) = &mut grant && !grant.refresh(&db, &mut socket).await? { break; }
                         let Ok(message) = serde_json::from_str::<Incoming>(&text) else { break };
                         let (kind, data) = match message {
                             Incoming::SetTitle { request, previous, data } => {
@@ -468,7 +468,7 @@ async fn room_socket(
                                 continue;
                             }
                             Incoming::VideoTicket { request, preview } if uuid::Uuid::parse_str(&request).is_ok() => {
-                                let ticket = broker.as_ref().map(|b| b.ticket(&room, grant.as_ref().map(|g| g.epoch), identity, preview));
+                                let ticket = broker.as_ref().map(|b| b.ticket(&room, grant.as_ref().map(|g| g.relay_epoch()), identity, preview));
                                 if !send_json(&mut socket, json!({ "reply": request, "applied": ticket })).await { break; }
                                 continue;
                             }
@@ -507,7 +507,8 @@ async fn room_socket(
                             _ => break,
                         };
                         if let Some(g) = &grant {
-                            db.mutate::<()>("room_member_write", &json!({"room":room,"kind":kind,"data":data,"owner":null,"member":g.member()})).await?;
+                            let author = if kind == "signal" { g.admission() } else { g.member() };
+                            db.mutate::<()>("room_member_write", &json!({"room":room,"kind":kind,"data":data,"owner":null,"member":author})).await?;
                         } else {
                             db.mutate::<()>("room_write", &json!({ "room": room, "kind": kind, "data": data })).await?;
                         }
@@ -519,13 +520,19 @@ async fn room_socket(
             update = watch.next() => {
                 let Some(update) = update else { break };
                 if update?.value == cursor { continue; }
-                if let Some(grant) = &grant && !grant.valid(&db).await? { break; }
+                if let Some(grant) = &mut grant && !grant.refresh(&db, &mut socket).await? { break; }
                 let events: Events = db.query("room_events", &json!({ "room": room, "after": cursor })).await?;
                 if events.reset { break; }
                 cursor = events.cursor;
                 for event in events.events {
                     let message = if let Some(title) = event.title { json!({ "title": title }) }
-                        else if let Some(data) = event.signal { json!({ "sig": data, "member": event.member }) }
+                        else if let Some(data) = event.signal {
+                            let member = if let Some(g) = &grant {
+                                let Some(member) = event.member.and_then(|id| g.signal_member(id)) else { continue; };
+                                Some(member)
+                            } else { None };
+                            json!({ "sig": data, "member": member })
+                        }
                         else if let Some(id) = event.changed { json!({ "change": id, "message": event.message }) }
                         else if let Some(message) = event.message { json!({ "message": message }) }
                         else { json!({ "cl": event.wiped }) };
@@ -533,7 +540,7 @@ async fn room_socket(
                 }
             }
             _ = heartbeat.tick() => {
-                if let Some(grant) = &grant && !grant.valid(&db).await? { break; }
+                if let Some(grant) = &mut grant && !grant.refresh(&db, &mut socket).await? { break; }
                 if turn_key.is_some() && ice_issued.elapsed() >= Duration::from_secs(3600) {
                     if !send_json(&mut socket, json!({"iceServers": ice_servers(turn_key.as_deref())})).await { break; }
                     ice_issued = Instant::now();

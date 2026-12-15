@@ -154,6 +154,8 @@ test("room dividers can move one pixel, reopen one pixel from an edge, and resto
   try {
     const page = await browser.newPage({ viewport: { width: 1250, height: 790 } });
     await page.goto(url.href);
+    const online = page.locator("#room-status").filter({ hasText: /^1 online$/ });
+    await online.waitFor();
     const divider = page.locator("#pane-divider");
     const chat = page.locator("#chat-panel");
     for (const [width, axis, forward] of [[1250, "width", "ArrowRight"], [640, "height", "ArrowDown"]]) {
@@ -173,7 +175,8 @@ test("room dividers can move one pixel, reopen one pixel from an edge, and resto
       await page.mouse.up();
       assert.equal(await size(), 137);
       await page.reload();
-      await divider.waitFor();
+      // The narrow header changes height between connecting and online.
+      await online.waitFor();
       assert.equal(await size(), 137);
     }
   } finally {
@@ -322,6 +325,15 @@ test("reaction search resolves shortcodes and remembers the selected variant acr
   }
 });
 
+async function virtualPasskey(page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
+    protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true,
+    isUserVerified: true, automaticPresenceSimulation: true,
+  } });
+}
+
 test("the roster kicks the selected membership when nicknames match", {
   skip: !process.env.ROOMS_VIDEO_TEST_URL,
   timeout: 60_000,
@@ -330,12 +342,7 @@ test("the roster kicks the selected membership when nicknames match", {
   try {
     url.hash = "";
     const admin = await browser.newPage();
-    const cdp = await admin.context().newCDPSession(admin);
-    await cdp.send("WebAuthn.enable");
-    await cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
-      protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true,
-      isUserVerified: true, automaticPresenceSimulation: true,
-    } });
+    await virtualPasskey(admin);
     await admin.goto(url.href);
     await admin.locator("#create-moderated").click();
     await admin.locator("#create-passkey").click();
@@ -393,6 +400,93 @@ test("the roster kicks the selected membership when nicknames match", {
     await admin.locator("#close-access").click();
     await admin.getByRole("button", { name: "Kick same-name", exact: true }).waitFor();
     assert.equal(await originalAuthor.getAttribute("title"), null);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("moderation preserves the remaining call connections and rekeys live video on eviction", {
+  skip: !process.env.ROOMS_VIDEO_TEST_URL, timeout: 100_000,
+}, async () => {
+  const { url, browser } = await videoFixture();
+  try {
+    async function participant(name) {
+      const page = await browser.newPage({ permissions: ["camera", "microphone"] });
+      await page.addInitScript(name => {
+        localStorage.setItem("cc.me room nickname", name);
+        window.signaling = [];
+        window.connections = [];
+        const NativeSocket = WebSocket, NativePeer = RTCPeerConnection;
+        window.WebSocket = class extends NativeSocket {
+          constructor(...args) {
+            super(...args);
+            if (!new URL(this.url).pathname.endsWith("/socket")) return;
+            window.signaling.push(this);
+            this.addEventListener("message", event => {
+              const { mediaAccess } = JSON.parse(event.data);
+              if (mediaAccess) window.mediaEpoch = mediaAccess.epoch;
+            });
+          }
+        };
+        window.RTCPeerConnection = class extends NativePeer {
+          constructor(...args) { super(...args); window.connections.push(this); }
+        };
+      }, name);
+      return page;
+    }
+    const admin = await participant("Admin");
+    await virtualPasskey(admin);
+    url.hash = "";
+    await admin.goto(url.href);
+    await admin.locator("#create-moderated").click();
+    await admin.locator("#create-passkey").click();
+    await admin.locator("#manage-room").waitFor();
+    async function request(name) {
+      const page = await participant(name);
+      await page.goto(admin.url());
+      await page.locator("#join-lobby").click();
+      return page;
+    }
+    async function decide(list, name, action) {
+      await admin.locator("#manage-room").click();
+      await admin.locator("#" + list + " li").filter({ hasText: name }).getByRole("button", { name: action, exact: true }).click();
+      await admin.locator("#close-access").click();
+    }
+    const viewer = await request("Viewer");
+    await decide("waiting-list", "Viewer", "Admit");
+    for (const page of [admin, viewer]) await page.locator("#join-voice").click();
+    await admin.locator("#toggle-camera").click();
+    await viewer.waitForFunction(() => document.querySelector("#camera-grid video")?.videoWidth > 0);
+    for (const page of [admin, viewer]) {
+      await page.evaluate(() => {
+        window.initialEpoch = window.mediaEpoch;
+        window.callPeers = window.connections.filter(pc => pc.connectionState === "connected");
+      });
+    }
+    const guest = await request("Guest");
+    await decide("waiting-list", "Guest", "Admit");
+    await guest.locator("#join-voice").click();
+    await guest.waitForFunction(() => document.querySelector("#camera-grid video")?.videoWidth > 0);
+    await decide("member-list", "Guest", "Promote");
+    await decide("member-list", "Guest", "Demote");
+    const waiting = await request("Waiting");
+    await decide("waiting-list", "Waiting", "Decline");
+    await waiting.locator("#join-lobby").waitFor();
+    for (const page of [admin, viewer]) assert.ok(await page.evaluate(() => window.initialEpoch === window.mediaEpoch));
+    admin.once("dialog", dialog => dialog.accept());
+    await admin.getByRole("button", { name: "Kick Guest", exact: true }).click();
+    await guest.locator("#lobby").waitFor();
+    for (const page of [admin, viewer]) {
+      await page.waitForFunction(() => window.mediaEpoch !== window.initialEpoch &&
+        document.getElementById("room-status").textContent === "2 online · 2 in call");
+      assert.ok(await page.evaluate(() => window.signaling.length === 1 &&
+        window.signaling[0].readyState === WebSocket.OPEN && window.callPeers.length >= 2 &&
+        window.callPeers.every(pc => pc.connectionState === "connected")));
+      // Count newly decoded frames on the original track after the keys changed.
+      const video = page.locator("#camera-grid video");
+      const frames = await video.evaluate(v => v.getVideoPlaybackQuality().totalVideoFrames);
+      await page.waitForFunction(n => document.querySelector("#camera-grid video").getVideoPlaybackQuality().totalVideoFrames > n + 10, frames);
+    }
   } finally {
     await browser.close();
   }
