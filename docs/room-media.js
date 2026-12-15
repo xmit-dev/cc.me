@@ -1,5 +1,6 @@
 import { emojiValue, reactionButton, rememberReaction } from "./reactions.js";
 
+import { CallDevices } from "./devices.js";
 import { DirectCameraPreview } from "./camera-preview.js";
 import { nicknameCodes } from "./access.js";
 import { splitter } from "./workspace.js";
@@ -170,6 +171,7 @@ new MutationObserver(arrangeFeeds).observe(stage, { childList: true, attributeFi
 
 export class RoomMedia {
   audio = new Map();
+  outputWrites = new WeakMap();
   video = new Map();
   gallery = new Map();
   layout = "speaker";
@@ -182,12 +184,14 @@ export class RoomMedia {
     this.access = access;
     this.rosterChanged = rosterChanged;
     this.directPreview = new DirectCameraPreview(rtc);
+    this.devices = new CallDevices(this);
+    this.output = this.devices.selected.audiooutput;
     this.quality = "720";
     try {
       const saved = localStorage.getItem("cc.me camera quality");
       if (Object.hasOwn(qualityOptions, saved)) this.quality = saved;
     } catch {}
-    $("video-quality").value = this.quality;
+    $("video-quality").querySelector(`[value="${this.quality}"]`).checked = true;
     const dialog = $("call-dialog");
     for (const picker of [stageView.picker, callView.picker]) {
       picker.onchange = () => { this.selectedScreen = picker.value; this.render(); };
@@ -204,18 +208,37 @@ export class RoomMedia {
     $("media-error").textContent = "";
   }
 
-  async capture(kind) {
+  async capture(kind, device, switching = false) {
     if (!this.rtc.inCall || this.pending.has(kind)) return;
     const epoch = this.generation;
     const camera = kind === "camera";
+    const input = camera ? "videoinput" : "audioinput";
+    device ??= this.devices.selected[input];
     this.pending.add(kind);
     this.render();
     $("media-error").textContent = "";
     try {
-      const media = await navigator.mediaDevices.getUserMedia(camera ? { video: videoConstraints(this.quality) } : { audio: true });
+      const capture = id => {
+        const constraints = camera ? videoConstraints(this.quality) : {};
+        if (id) constraints.deviceId = { exact: id };
+        return navigator.mediaDevices.getUserMedia(camera ? { video: constraints } : { audio: constraints });
+      };
+      let media;
+      try { media = await capture(device); }
+      catch (error) {
+        if (!device || switching || epoch !== this.generation || !["OverconstrainedError", "NotFoundError"].includes(error.name)) throw error;
+        // A previously selected device may have been disconnected between calls.
+        device = "";
+        media = await capture(device);
+      }
       if (epoch !== this.generation) { media.getTracks().forEach(track => track.stop()); return; }
-      this.rtc[kind] = media;
+      const previous = this.rtc[kind];
       const track = media.getTracks()[0];
+      if (!camera && previous) track.enabled = previous.getAudioTracks()[0].enabled;
+      this.rtc[kind] = media;
+      const actual = track.getSettings().deviceId;
+      this.devices.remember(input, actual && device !== actual ? "" : device);
+      previous?.getTracks().forEach(old => old.stop());
       track.onended = () => {
         if (this.rtc[kind] !== media) return;
         this.rtc[kind] = null;
@@ -223,7 +246,9 @@ export class RoomMedia {
         this.rtc.update();
       };
       if (!camera) this.startMeter(media);
-    } catch {
+      this.devices.refresh();
+    } catch (error) {
+      if (switching) throw error;
       if (epoch === this.generation) $("media-error").textContent = camera ? "Camera unavailable. Check camera access in your browser." : "Listening only. Allow microphone access to speak.";
     } finally {
       if (epoch === this.generation) { this.pending.delete(kind); this.rtc.update(); }
@@ -233,9 +258,49 @@ export class RoomMedia {
   join() {
     if (this.rtc.inCall) return;
     this.rtc.inCall = true;
+    this.devices.start();
     this.rtc.broker?.join();
     this.rtc.update();
     this.capture("stream");
+  }
+
+  async switchDevice(kind, id) {
+    if (!this.rtc.inCall) return;
+    const epoch = this.generation;
+    $("media-error").textContent = "";
+    if (kind === "audiooutput") {
+      const previous = this.output;
+      this.output = id;
+      try {
+        const players = this.audio.size ? [...this.audio.values()] : [new Audio()];
+        await Promise.all(players.map(player => this.routeAudio(player)));
+      } catch (error) {
+        if (epoch === this.generation) {
+          this.output = previous;
+          await Promise.allSettled([...this.audio.values()].map(player => this.routeAudio(player)));
+        }
+        throw error;
+      }
+    } else {
+      const source = kind === "videoinput" ? "camera" : "stream";
+      if (this.rtc[source]) {
+        await this.capture(source, id, true);
+        return;
+      }
+    }
+    if (epoch === this.generation) this.devices.remember(kind, id);
+  }
+
+  routeAudio(player) {
+    const output = this.output;
+    player.muted = true;
+    const write = (this.outputWrites.get(player) || Promise.resolve()).catch(() => {}).then(async () => {
+      if (this.output === output && (player.sinkId || "") !== output) await player.setSinkId(output);
+    }).finally(() => {
+      player.muted = this.deafened || (player.sinkId || "") !== this.output;
+    });
+    this.outputWrites.set(player, write);
+    return write;
   }
 
   mute() {
@@ -344,7 +409,7 @@ export class RoomMedia {
     } finally {
       if (epoch === this.generation) {
         this.pending.delete("quality");
-        $("video-quality").value = this.quality;
+        $("video-quality").querySelector(`[value="${this.quality}"]`).checked = true;
         this.render();
       }
     }
@@ -382,6 +447,8 @@ export class RoomMedia {
 
   leave() {
     this.generation++;
+    this.devices.stop();
+    this.output = this.devices.selected.audiooutput;
     this.pending.clear();
     this.rtc.inCall = false;
     this.directPreview.close();
@@ -422,10 +489,12 @@ export class RoomMedia {
     pressed("deafen-voice", this.deafened, this.deafened ? "Undeafen audio" : "Deafen audio");
     pressed("hide-video", !rtc.receiveVideo, rtc.receiveVideo ? "Pause incoming video" : "Resume incoming video");
     pressed("toggle-camera", Boolean(rtc.camera), rtc.camera ? "Turn camera off" : "Turn camera on");
-    $("mute-voice").disabled = this.pending.has("stream");
+    $("mute-voice").disabled = this.pending.has("stream") && !rtc.stream;
     $("toggle-camera").disabled = this.pending.has("camera") || this.pending.has("quality");
     $("video-quality").disabled = this.pending.has("camera") || this.pending.has("quality");
-    $("video-quality").title = `Webcam quality (${this.quality}p)`;
+    $("videoinput-picker").disabled = $("video-quality").disabled;
+    $("videoinput-menu").querySelector("fieldset").disabled = $("video-quality").disabled;
+    $("audioinput-picker").disabled = this.pending.has("stream");
 
     this.renderRoster(people);
 
@@ -438,13 +507,16 @@ export class RoomMedia {
       let player = this.audio.get(id);
       if (!player) {
         player = document.createElement("audio");
-        player.muted = this.deafened;
+        player.muted = this.deafened || Boolean(this.output);
         player.srcObject = stream;
         this.audio.set(id, player);
         $("voice-audio").append(player);
+        if (this.output) this.routeAudio(player).catch(() => {
+          if (this.audio.get(id) === player) $("media-error").textContent = "Selected speaker unavailable. Choose an output beside the headphones.";
+        });
         player.play().catch(() => { if (this.audio.get(id) === player) $("play-voice").hidden = false; });
       }
-      player.muted = this.deafened;
+      player.muted = this.deafened || (player.sinkId || "") !== this.output;
     }
     if (!this.audio.size) $("play-voice").hidden = true;
 

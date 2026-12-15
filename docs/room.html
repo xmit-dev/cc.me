@@ -61,17 +61,35 @@
           <div class="call" id="call" role="group" aria-label="Voice and video">
             <button type="button" class="call-button" id="join-voice"><svg class="icon" aria-hidden="true"><use href="#i-headphones"/></svg>Join call</button>
             <div id="call-controls" hidden>
-              <button type="button" class="call-button" id="mute-voice" aria-label="Mute microphone" aria-pressed="false" title="Mute microphone"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg></button>
-              <button type="button" class="call-button" id="deafen-voice" aria-label="Deafen audio" aria-pressed="false" title="Deafen audio"><svg class="icon" aria-hidden="true"><use href="#i-headphones"/></svg></button>
+              <div class="device-control" role="group" aria-label="Microphone">
+                <button type="button" class="call-button" id="mute-voice" aria-label="Mute microphone" aria-pressed="false" title="Mute microphone"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg></button>
+                <button type="button" class="device-arrow" id="audioinput-picker" popovertarget="audioinput-menu" aria-label="Choose microphone" title="Choose microphone"></button>
+                <div class="device-menu" popover id="audioinput-menu" aria-label="Choose microphone" role="dialog">
+                  <fieldset><legend>Microphone</legend><div class="device-list"></div></fieldset>
+                  <button type="button" class="device-permission" hidden>Allow microphone access…</button>
+                </div>
+              </div>
+              <div class="device-control" role="group" aria-label="Speaker">
+                <button type="button" class="call-button" id="deafen-voice" aria-label="Deafen audio" aria-pressed="false" title="Deafen audio"><svg class="icon" aria-hidden="true"><use href="#i-headphones"/></svg></button>
+                <button type="button" class="device-arrow" id="audiooutput-picker" popovertarget="audiooutput-menu" aria-label="Choose speaker" title="Choose speaker"></button>
+                <div class="device-menu" popover id="audiooutput-menu" aria-label="Choose speaker" role="dialog">
+                  <fieldset><legend>Speaker</legend><div class="device-list"></div></fieldset>
+                  <button type="button" class="device-permission" hidden>Choose another output…</button>
+                  <p class="system-output" hidden>Choose the output in your system sound settings.</p>
+                </div>
+              </div>
               <button type="button" class="call-button" id="hide-video" aria-label="Pause incoming video" aria-pressed="false" title="Pause incoming video"><svg class="icon" aria-hidden="true"><use href="#i-display"/></svg></button>
-              <div class="camera-control" role="group" aria-label="Webcam">
+              <div class="device-control" role="group" aria-label="Camera">
                 <button type="button" class="call-button" id="toggle-camera" aria-label="Turn camera on" aria-pressed="false" title="Turn camera on"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg></button>
-                <label class="camera-quality">
-                  <span class="sr-only">Webcam quality</span>
-                  <select id="video-quality" title="Webcam quality">
-                    <option value="360">360p</option><option value="720" selected>720p</option><option value="1080">1080p</option>
-                  </select>
-                </label>
+                <button type="button" class="device-arrow" id="videoinput-picker" popovertarget="videoinput-menu" aria-label="Camera and resolution" title="Camera and resolution"></button>
+                <div class="device-menu" popover id="videoinput-menu" aria-label="Camera and resolution" role="dialog">
+                  <fieldset><legend>Camera</legend><div class="device-list"></div></fieldset>
+                  <button type="button" class="device-permission" hidden>Allow camera access…</button>
+                  <fieldset class="quality-options" id="video-quality">
+                    <legend>Resolution</legend>
+                    <div><label><input type="radio" name="resolution" value="360"><span>360p</span></label><label><input type="radio" name="resolution" value="720" checked><span>720p</span></label><label><input type="radio" name="resolution" value="1080"><span>1080p</span></label></div>
+                  </fieldset>
+                </div>
               </div>
               <button type="button" class="call-button" id="share-screen" title="Share screen" aria-label="Share screen" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-share-display"/></svg></button>
               <button type="button" class="call-button" id="call-view" title="Call view" aria-label="Call view" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-gallery"/></svg></button>

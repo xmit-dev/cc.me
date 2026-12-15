@@ -11,7 +11,7 @@ async function videoFixture() {
   const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || "playwright-core");
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_EXECUTABLE,
-    args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
+    args: ["--use-fake-device-for-media-stream=device-count=2", "--use-fake-ui-for-media-stream",
       "--autoplay-policy=no-user-gesture-required", "--disable-renderer-backgrounding",
       "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows"],
   });
@@ -59,7 +59,9 @@ test("one encrypted video upload serves multiple viewers and a wrong media key c
   }
   try {
     const sender = await join();
-    await sender.locator("#video-quality").selectOption("360");
+    await sender.getByRole("button", { name: "Camera and resolution" }).click();
+    await sender.getByRole("radio", { name: "360p", exact: true }).check();
+    await sender.keyboard.press("Escape");
     await sender.locator("#toggle-camera").click();
     const dimensions = page => page.locator("#camera-grid video").evaluate(v => [v.videoWidth, v.videoHeight]);
     await sender.waitForFunction(() => document.querySelector("#camera-grid video")?.videoWidth > 0);
@@ -86,6 +88,112 @@ test("one encrypted video upload serves multiple viewers and a wrong media key c
     assert.ok(incoming.every(r => !r.framesDecoded));
     assert.equal(await wrong.locator("#video-stage video").evaluateAll(videos => videos.some(v => v.videoWidth > 0)), false);
     assert.equal((await sender.evaluate(stats, "outbound-rtp")).filter(r => r.framesEncoded > 0).length, 1);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("switching call devices keeps mute, deafen, camera quality and the active call", {
+  skip: !process.env.ROOMS_VIDEO_TEST_URL, timeout: 90_000,
+}, async () => {
+  const { url, browser } = await videoFixture();
+  try {
+    const page = await browser.newPage({ permissions: ["microphone", "camera"] });
+    await page.addInitScript(() => {
+      const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      window.inputs = { audio: [], video: [] };
+      const Peer = RTCPeerConnection;
+      window.connections = [];
+      window.RTCPeerConnection = class extends Peer {
+        constructor(...args) { super(...args); window.connections.push(this); }
+      };
+      navigator.mediaDevices.getUserMedia = async constraints => {
+        if (window.rejectMic && constraints.audio?.deviceId?.exact) throw new DOMException("Busy", "NotReadableError");
+        const stream = await capture(constraints);
+        for (const track of stream.getTracks()) window.inputs[track.kind].push(track);
+        return stream;
+      };
+    });
+    await page.goto(url.href);
+    await page.locator("#join-voice").click();
+    const peer = await browser.newPage({ permissions: ["microphone", "camera"] });
+    await peer.goto(url.href);
+    await peer.locator("#join-voice").click();
+    await page.locator("#voice-audio audio").waitFor({ state: "attached" });
+    const menu = kind => page.locator("#" + kind + "-menu");
+    const open = async kind => {
+      await page.locator("#" + kind + "-picker").click();
+      await menu(kind).waitFor();
+    };
+    await page.locator("#mute-voice").click();
+    await open("audioinput");
+    const mic = menu("audioinput").getByRole("radio", { name: "Fake Audio Input 2", exact: true });
+    const micId = await mic.getAttribute("value");
+    await mic.check();
+    await page.waitForFunction(id => {
+      const [old, next] = window.inputs.audio;
+      return old.readyState === "ended" && next?.getSettings().deviceId === id && !next.enabled &&
+        window.connections.some(pc => pc.getSenders().some(sender => sender.track === next));
+    }, micId);
+    await page.evaluate(() => { window.rejectMic = true; });
+    await menu("audioinput").getByRole("radio", { name: "Fake Audio Input 1", exact: true }).click();
+    await page.locator("#media-error").filter({ hasText: /Could not switch microphone/ }).waitFor();
+    assert.ok(await mic.isChecked());
+    assert.ok(await page.evaluate(() => window.inputs.audio.at(-1).readyState === "live"));
+    await page.evaluate(() => { window.rejectMic = false; });
+    await page.keyboard.press("Escape");
+    await open("videoinput");
+    await menu("videoinput").getByRole("radio", { name: "fake_device_1", exact: true }).check();
+    await menu("videoinput").getByRole("radio", { name: "360p", exact: true }).check();
+    assert.equal(await page.evaluate(() => window.inputs.video.length), 0);
+    await page.keyboard.press("Escape");
+    await page.locator("#toggle-camera").click();
+    await peer.waitForFunction(() => document.querySelector("#camera-grid video")?.videoWidth > 0);
+    await open("videoinput");
+    const camera = menu("videoinput").getByRole("radio", { name: "fake_device_0", exact: true });
+    const cameraId = await camera.getAttribute("value");
+    await camera.check();
+    await page.waitForFunction(id => {
+      const [old, next] = window.inputs.video;
+      return old.readyState === "ended" && next?.getSettings().deviceId === id && next.getSettings().height <= 360;
+    }, cameraId);
+    for (const participant of [page, peer]) {
+      // The replacement camera must reach both the compressed preview and the remote decoder.
+      await participant.waitForFunction(() => {
+        const video = document.querySelector("#camera-grid video");
+        if (!video?.videoWidth) return false;
+        const frames = video.getVideoPlaybackQuality().totalVideoFrames;
+        if (window.sample?.stream !== video.srcObject) window.sample = { stream: video.srcObject, frames };
+        return frames > window.sample.frames + 12;
+      });
+    }
+    await page.keyboard.press("Escape");
+    await page.locator("#call-view").click();
+    await page.locator("#deafen-voice").click();
+    await open("audiooutput");
+    const speaker = menu("audiooutput").getByRole("radio", { name: "Fake Audio Output 2", exact: true });
+    const sink = await speaker.getAttribute("value");
+    await speaker.check();
+    await page.waitForFunction(id => document.querySelector("#voice-audio audio").sinkId === id, sink);
+    await page.keyboard.press("Escape");
+    assert.ok(await page.locator("#call-dialog").isVisible());
+    const third = await browser.newPage({ permissions: ["microphone"] });
+    await third.goto(url.href);
+    await third.locator("#join-voice").click();
+    await page.waitForFunction(id => {
+      const audio = [...document.querySelectorAll("#voice-audio audio")];
+      return audio.length === 2 && audio.every(el => el.sinkId === id && el.muted);
+    }, sink);
+    await page.locator("#deafen-voice").click();
+    assert.ok(await page.locator("#voice-audio audio").evaluateAll(els => els.every(el => !el.muted)));
+    await page.locator("#close-call-view").click();
+    await page.locator("#leave-voice").click();
+    await page.locator("#join-voice").click();
+    await page.waitForFunction(id => {
+      const latest = window.inputs.audio.at(-1);
+      return window.inputs.audio.length >= 3 && latest.readyState === "live" && latest.getSettings().deviceId === id;
+    }, micId);
+    assert.ok(await page.locator("#deafen-voice").isVisible());
   } finally {
     await browser.close();
   }
