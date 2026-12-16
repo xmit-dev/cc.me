@@ -63,10 +63,11 @@
             <div id="call-controls" hidden>
               <div class="device-control" role="group" aria-label="Microphone">
                 <button type="button" class="call-button" id="mute-voice" aria-label="Mute microphone" aria-pressed="false" title="Mute microphone"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg></button>
-                <button type="button" class="device-arrow" id="audioinput-picker" popovertarget="audioinput-menu" aria-label="Choose microphone" title="Choose microphone"></button>
-                <div class="device-menu" popover id="audioinput-menu" aria-label="Choose microphone" role="dialog">
+                <button type="button" class="device-arrow" id="audioinput-picker" popovertarget="audioinput-menu" aria-label="Microphone and computer audio" title="Microphone and computer audio"></button>
+                <div class="device-menu" popover id="audioinput-menu" aria-label="Microphone and computer audio" role="dialog">
                   <fieldset><legend>Microphone</legend><div class="device-list"></div></fieldset>
                   <button type="button" class="device-permission" hidden>Allow microphone access…</button>
+                  <button type="button" id="share-audio">Share computer audio only…</button>
                 </div>
               </div>
               <div class="device-control" role="group" aria-label="Speaker">
@@ -91,12 +92,7 @@
                   </fieldset>
                 </div>
               </div>
-              <button type="button" class="call-button" id="share-screen" popovertarget="screen-menu" aria-haspopup="dialog" title="Share display or computer audio" aria-label="Share display or computer audio" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-share-display"/></svg></button>
-              <div class="device-menu" popover id="screen-menu" role="dialog" aria-label="Choose what to share">
-                <button type="button" data-share="display">Display only</button>
-                <button type="button" data-share="audio">Computer audio only</button>
-                <button type="button" data-share="both">Display and computer audio</button>
-              </div>
+              <button type="button" class="call-button" id="share-screen" title="Share screen" aria-label="Share screen" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-share-display"/></svg></button>
               <button type="button" class="call-button" id="call-view" title="Call view" aria-label="Call view" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-gallery"/></svg></button>
               <button type="button" class="call-button hangup" id="leave-voice" aria-label="Leave call" title="Leave call"><svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg></button>
             </div>

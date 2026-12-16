@@ -34,7 +34,7 @@ export class CallDevices {
     const { signal } = this.controller;
     const devices = navigator.mediaDevices;
     for (const kind of Object.keys(kinds)) {
-      const menu = $(kind + "-menu");
+      const menu = $(kind + "-menu"), trigger = $(kind + "-picker");
       menu.querySelector("fieldset").disabled = false;
       menu.addEventListener("toggle", () => {
         if (!menu.matches(":popover-open")) return;
@@ -68,11 +68,7 @@ export class CallDevices {
           if (!signal.aborted) permission.disabled = false;
         }
       }, { signal });
-    }
-    for (const trigger of $("call-controls").querySelectorAll("[popovertarget]")) {
-      const menu = trigger.popoverTargetElement;
       const position = () => align(menu, trigger);
-      menu.addEventListener("toggle", position, { signal });
       window.addEventListener("resize", position, { signal });
       document.addEventListener("scroll", position, { capture: true, signal });
     }
@@ -83,7 +79,6 @@ export class CallDevices {
   stop() {
     this.controller?.abort();
     this.revision++;
-    $("screen-menu").hidePopover();
     for (const kind of Object.keys(kinds)) $(kind + "-menu").hidePopover();
   }
 

@@ -62,9 +62,6 @@ button:disabled { opacity: .52; cursor: default; }
 .device-menu { position: fixed; inset: auto; margin: 0; width: min(250px, calc(100vw - 12px)); max-height: calc(100dvh - 12px); overflow: auto; padding: 7px; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px #0003; text-align: start; }
 .device-menu fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
 .device-menu legend { padding: 3px 7px 5px; font: 600 12px system-ui, sans-serif; color: var(--muted); }
-#screen-menu { width: max-content; max-width: calc(100vw - 12px); }
-#screen-menu button { display: block; width: 100%; text-align: start; padding: 7px 10px; background: transparent; border: 0; border-radius: 4px; color: var(--ink); font: 14px system-ui, sans-serif; }
-#screen-menu button:hover, #screen-menu button:focus-visible { background: var(--soft); }
 .device-list label { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px; font: 14px system-ui, sans-serif; overflow-wrap: anywhere; cursor: pointer; }
 .device-list label:hover, .device-list label:focus-within { background: var(--soft); }
 .device-list input { flex: none; width: 14px; height: 14px; margin: 0; accent-color: var(--blue); }
@@ -76,7 +73,7 @@ button:disabled { opacity: .52; cursor: default; }
 .quality-options span { display: block; padding: 5px 0; text-align: center; border: 1px solid var(--border); border-radius: 4px; font: 600 12px system-ui, sans-serif; }
 .quality-options input:checked + span { color: var(--blue); background: var(--tint); border-color: var(--hint); }
 .quality-options input:focus-visible + span { outline: 2px solid var(--blue); }
-.device-permission { display: block; padding: 6px 8px; color: var(--blue); font: 500 13px system-ui, sans-serif; }
+.device-permission, #share-audio { display: block; padding: 6px 8px; color: var(--blue); font: 500 13px system-ui, sans-serif; }
 .device-menu .system-output { margin: 4px 7px; color: var(--muted); font-size: 13px; }
 main { padding-block: 34px 30px; }
 body:has(#room:not([hidden])) .wrap { width: 100%; }

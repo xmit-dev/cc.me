@@ -80,9 +80,9 @@ then use **Latest messages** to return.
 enables the voice controls. Mute switches off your microphone and deafen silences
 incoming audio. **Hide video** pauses incoming cameras and shared screens. **Show video**
 resumes them. Click the camera icon to toggle your webcam. Its dropdown
-arrow selects a 360p, 720p, or 1080p target. The share button offers **Display only**,
-**Computer audio only**, or **Display and computer audio**. For computer audio,
-choose a source that supports audio and enable sound in the browser picker.
+arrow selects a 360p, 720p, or 1080p target. **Share screen** opens the browser’s
+source picker, where you can include audio for supported sources. For sound alone,
+choose **Share computer audio only…** in the microphone dropdown.
 In audio-only mode, Rooms discards the captured video before publishing.
 Microphone mute is independent of computer audio. Sharing
 ends when you stop it in Rooms, stop capture in the browser, or leave the

@@ -202,18 +202,10 @@ export class RoomMedia {
     };
     $("close-call-view").onclick = closeCallView;
     for (const layout of ["speaker", "gallery"]) $(layout + "-layout").onclick = () => { this.pinned = null; this.layout = layout; this.render(); };
-    $("share-screen").onclick = event => {
-      if (rtc.display || rtc.shareAudio) {
-        event.preventDefault();
-        this.stopSharing();
-        rtc.update();
-      }
-    };
-    $("screen-menu").onclick = event => {
-      const mode = event.target.closest("[data-share]")?.dataset.share;
-      if (!mode) return;
-      $("screen-menu").hidePopover();
-      this.shareDisplay(mode);
+    $("share-screen").onclick = () => this.shareDisplay();
+    $("share-audio").onclick = () => {
+      $("audioinput-menu").hidePopover();
+      this.shareDisplay({ audioOnly: true });
     };
     $("retry-video").onclick = () => rtc.broker?.join();
     rtc.onVideoReaction = (target, emoji, nickname) => this.showReaction(target, emoji, nickname);
@@ -341,21 +333,24 @@ export class RoomMedia {
     this.rtc.display = this.rtc.shareAudio = null;
   }
 
-  async shareDisplay(mode) {
+  async shareDisplay({ audioOnly = false } = {}) {
     const rtc = this.rtc;
-    if (!rtc.inCall || rtc.display || rtc.shareAudio || this.pending.has("display") || !navigator.mediaDevices?.getDisplayMedia) return;
+    if (rtc.display || rtc.shareAudio) {
+      this.stopSharing();
+      rtc.update();
+      return;
+    }
+    if (!rtc.inCall || this.pending.has("display") || !navigator.mediaDevices?.getDisplayMedia) return;
     const epoch = this.generation;
     this.pending.add("display"); this.render();
     $("media-error").textContent = "";
     try {
-      const wantAudio = mode !== "display";
       // The screen capture API requires video, even when only audio will be published.
       const media = await navigator.mediaDevices.getDisplayMedia({ video: true,
-        audio: wantAudio && { restrictOwnAudio: true }, systemAudio: wantAudio ? "include" : "exclude",
-        windowAudio: wantAudio ? "window" : "exclude" });
+        audio: { restrictOwnAudio: true }, systemAudio: "include", windowAudio: "window" });
       if (this.generation !== epoch) { media.getTracks().forEach(t => t.stop()); return; }
-      const video = mode !== "audio" && media.getVideoTracks().find(t => t.readyState === "live");
-      const audio = wantAudio && media.getAudioTracks().find(t => t.readyState === "live");
+      const video = !audioOnly && media.getVideoTracks().find(t => t.readyState === "live");
+      const audio = media.getAudioTracks().find(t => t.readyState === "live");
       for (const track of media.getTracks()) if (track !== video && track !== audio) track.stop();
       if (video) {
         video.contentHint = "detail";
@@ -369,9 +364,8 @@ export class RoomMedia {
         audio.onended = () => {
           if (rtc.shareAudio === audio) { rtc.shareAudio = null; rtc.update(); }
         };
-      } else if (wantAudio) {
-        $("media-error").textContent = (video ? "Sharing display only. " : "") +
-          "No computer audio was captured. Choose a source that offers audio and enable audio in the browser picker.";
+      } else if (audioOnly) {
+        $("media-error").textContent = "No computer audio was captured. Choose a source that offers audio and enable audio in the browser picker.";
       }
     } catch (error) {
       if (epoch === this.generation && !["NotAllowedError", "AbortError"].includes(error.name))
@@ -566,7 +560,10 @@ export class RoomMedia {
     $("share-screen").hidden = !navigator.mediaDevices?.getDisplayMedia;
     const sharing = rtc.display && rtc.shareAudio ? "display and computer audio" : rtc.shareAudio ? "computer audio" : rtc.display ? "display" : "";
     $("share-screen").disabled = this.pending.has("display") || Boolean(waiting && !sharing);
-    pressed("share-screen", Boolean(sharing), sharing ? "Stop sharing " + sharing : "Share display or computer audio");
+    pressed("share-screen", Boolean(sharing), sharing ? "Stop sharing " + sharing : "Share screen");
+    $("share-audio").hidden = $("share-screen").hidden || Boolean(rtc.display);
+    $("share-audio").disabled = $("share-screen").disabled;
+    $("share-audio").textContent = rtc.shareAudio ? "Stop sharing computer audio" : "Share computer audio only…";
 
     this.directPreview.setTrack(!broker && rtc.inCall ? rtc.camera?.getVideoTracks()[0] ?? null : null);
     const selfCamera = broker ? broker.previewStream : this.directPreview.stream;
