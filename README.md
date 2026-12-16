@@ -87,7 +87,10 @@ In audio-only mode, Rooms discards the captured video before publishing.
 Microphone mute is independent of computer audio. Sharing
 ends when you stop it in Rooms, stop capture in the browser, or leave the
 call. A signaling reconnect automatically restores the call for admitted
-participants, preserving microphone, camera, and deafen settings. The video relay
+participants, preserving microphone, camera, and deafen settings. Reloading the same
+room tab also rejoins the call with its previous microphone, camera, deafen and
+incoming-video settings. Screen sharing requires a new selection after reload.
+**Leave call** clears the tab’s remembered call. The video relay
 retries transient failures with increasing delays up to 30 seconds. **Retry video**
 starts an immediate attempt.
 **Call view** fills the browser window. The expand button in the top right enters

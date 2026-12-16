@@ -21,6 +21,18 @@ let creatingModerated;
 let opening = 0;
 history.scrollRestoration = "manual";
 
+const callStorageKey = "cc.me active call";
+let lastCallRecord;
+function rememberCall(call) {
+  const record = call ? JSON.stringify(call) : null;
+  if (record === lastCallRecord) return;
+  try {
+    if (record) sessionStorage.setItem(callStorageKey, record);
+    else sessionStorage.removeItem(callStorageKey);
+    lastCallRecord = record;
+  } catch { /* Calls also work when tab storage is unavailable. */ }
+}
+
 function status(id, text) {
   if ($(id).textContent !== text) $(id).textContent = text;
 }
@@ -120,6 +132,11 @@ async function roomTitle(fragment, seed) {
 
 async function openRoom() {
   const generation = ++opening;
+  let resume;
+  if (generation === 1 && performance.getEntriesByType("navigation")[0]?.type === "reload") {
+    try { resume = JSON.parse(sessionStorage.getItem(callStorageKey)); } catch {}
+  }
+  if (!resume) rememberCall(null);
   const fragment = location.hash.slice(1);
   roomTitleEditor?.close();
   roomTitleEditor = null;
@@ -143,6 +160,7 @@ async function openRoom() {
     ));
     const videoKey = await roomMaterial(seed, moderated ? "moderated video forwarding" : "video forwarding");
     if (opening !== generation) return;
+    if (resume?.roomId !== roomId) { resume = null; rememberCall(null); }
     const generated = /^[A-Za-z0-9_-]{43}$/.test(secret);
     const titles = roomTitleEditor = new RoomTitle(titleKey, title, !generated, (previous, data) => {
       if (moderated) return access.post("set_title", { previous, data });
@@ -185,8 +203,10 @@ async function openRoom() {
       chat.setModerator(access?.state?.admin);
       rtc.videoBroker = new VideoBroker(rtc, preview => chat.mutate({ type: "video_ticket", preview }, "Video unavailable."), videoKey);
       rtc.nickname = $("chat-nickname").value.trim() || "Guest";
-      const media = new RoomMedia(rtc, access, members => chat.refreshAuthorCodes(members));
-      room = { rtc, chat, followChat: true, media, transfers: new Transfers(rtc, roomId) };
+      const media = new RoomMedia(rtc, access, members => chat.refreshAuthorCodes(members),
+        settings => rememberCall({ roomId, ...settings }));
+      room = { rtc, chat, resume, followChat: true, media, transfers: new Transfers(rtc, roomId) };
+      resume = null;
       $("room-privacy").textContent = moderated
         ? "The invite contains the room ID. Admission requires admin approval."
         : "Your browser derives the encryption keys from the room ID. Anyone who knows or guesses it can join.";
@@ -229,6 +249,7 @@ async function openRoom() {
         $("chat-message").value = "";
       }, async state => {
         if (titles.closed) return;
+        if (!state.admitted) { resume = null; rememberCall(null); }
         titles.setEditable(Boolean(state.admin && state.admitted));
         updateWipeButton();
         room?.chat.setModerator(state.admin);
@@ -286,6 +307,11 @@ function renderChat() {
     rtc.broker = chat.videoBroker ? rtc.videoBroker : null;
     rtc.connect();
     if (rtc.inCall) rtc.broker?.join();
+    else if (room.resume) {
+      const settings = room.resume;
+      room.resume = null;
+      room.media.join(settings);
+    }
   }
   if (!chat.ready && rtc.id) {
     // Drop the old peer identities and relay grants. Keep local call choices
@@ -446,7 +472,7 @@ $("deafen-voice").onclick = () => room.media.deafen();
 $("hide-video").onclick = () => room.media.toggleIncomingVideo();
 $("toggle-camera").onclick = () => room.media.camera();
 $("video-quality").onchange = event => room.media.setQuality(event.target.value);
-$("leave-voice").onclick = () => room.media.leave();
+$("leave-voice").onclick = () => { room.media.leave(); rememberCall(null); };
 $("play-voice").onclick = () => room.media.play();
 try {
   $("chat-nickname").value = localStorage.getItem("cc.me room nickname") || "";

@@ -179,10 +179,11 @@ export class RoomMedia {
   pending = new Set();
   generation = 0;
 
-  constructor(rtc, access, rosterChanged) {
+  constructor(rtc, access, rosterChanged, rememberCall) {
     this.rtc = rtc;
     this.access = access;
     this.rosterChanged = rosterChanged;
+    this.rememberCall = rememberCall;
     this.directPreview = new DirectCameraPreview(rtc);
     this.devices = new CallDevices(this);
     this.output = this.devices.selected.audiooutput;
@@ -259,13 +260,16 @@ export class RoomMedia {
     }
   }
 
-  join() {
+  join({ microphone = true, camera = false, deafened = false, receiveVideo = this.rtc.receiveVideo } = {}) {
     if (this.rtc.inCall) return;
+    this.deafened = deafened;
+    this.rtc.receiveVideo = receiveVideo;
     this.rtc.inCall = true;
     this.devices.start();
     this.rtc.broker?.join();
     this.rtc.update();
-    this.capture("stream");
+    if (microphone) this.capture("stream");
+    if (camera) this.capture("camera");
   }
 
   async switchDevice(kind, id) {
@@ -498,6 +502,12 @@ export class RoomMedia {
 
   render() {
     const { rtc } = this;
+    if (rtc.inCall) this.rememberCall({
+      microphone: rtc.stream ? rtc.stream.getAudioTracks()[0].enabled : this.pending.has("stream"),
+      camera: Boolean(rtc.camera) || this.pending.has("camera"),
+      deafened: this.deafened,
+      receiveVideo: rtc.receiveVideo,
+    });
     const others = Array.from(rtc.peers.values()).filter(peer => peer.ready);
     const people = [{ id: "local", nickname: rtc.nickname, voice: rtc.inCall, muted: !rtc.stream?.getAudioTracks()[0]?.enabled, speaking: rtc.speaking }, ...others];
     $("join-voice").hidden = rtc.inCall;

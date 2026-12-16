@@ -199,6 +199,62 @@ test("switching call devices keeps mute, deafen, camera quality and the active c
   }
 });
 
+test("reloading rejoins the current call with its media settings until the user leaves", {
+  skip: !process.env.ROOMS_VIDEO_TEST_URL, timeout: 90_000,
+}, async () => {
+  const { url, browser } = await videoFixture();
+  try {
+    const caller = await browser.newPage({ permissions: ["microphone", "camera"] });
+    await caller.addInitScript(() => {
+      window.requests = { audio: 0, video: 0, display: 0 };
+      const get = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = constraints => {
+        window.requests[constraints.video ? "video" : "audio"]++;
+        return get(constraints);
+      };
+      navigator.mediaDevices.getDisplayMedia = () => { window.requests.display++; return get({ video: true }); };
+    });
+    const peer = await browser.newPage({ permissions: ["microphone"] });
+    for (const page of [caller, peer]) {
+      await page.goto(url.href);
+      await page.locator("#join-voice").click();
+    }
+    const bothInCall = () => peer.waitForFunction(() => document.getElementById("room-status").textContent === "2 online · 2 in call");
+    await bothInCall();
+    await caller.reload();
+    await caller.locator('#mute-voice[aria-pressed="false"]').waitFor();
+    await bothInCall();
+    assert.equal(await caller.evaluate(() => window.requests.audio), 1);
+    await caller.locator("#mute-voice").click();
+    await caller.locator("#deafen-voice").click();
+    await caller.locator("#hide-video").click();
+    await caller.locator("#toggle-camera").click();
+    await caller.locator("#share-screen").click();
+    await peer.waitForFunction(() => document.querySelector("#stage-screen video")?.videoWidth > 0);
+    await caller.reload();
+    await caller.locator('#toggle-camera[aria-pressed="true"]').waitFor();
+    await bothInCall();
+    await peer.waitForFunction(() => !document.querySelector("#stage-screen video") && document.querySelector("#camera-grid video")?.videoWidth > 0);
+    for (const id of ["mute-voice", "deafen-voice", "hide-video"])
+      assert.equal(await caller.locator("#" + id).getAttribute("aria-pressed"), "true");
+    assert.deepEqual(await caller.evaluate(() => window.requests), { audio: 0, video: 1, display: 0 });
+    await caller.locator("#leave-voice").click();
+    await caller.reload();
+    await caller.waitForFunction(() => document.getElementById("room-status").textContent === "2 online · 1 in call");
+    assert.ok(await caller.locator("#join-voice").isVisible());
+    assert.deepEqual(await caller.evaluate(() => window.requests), { audio: 0, video: 0, display: 0 });
+    await caller.locator("#join-voice").click();
+    await caller.evaluate(hash => { location.hash = hash; }, randomUUID());
+    await caller.waitForFunction(() => document.getElementById("room-status").textContent === "1 online");
+    await caller.reload();
+    await caller.waitForFunction(() => document.getElementById("room-status").textContent === "1 online");
+    assert.ok(await caller.locator("#join-voice").isVisible());
+    assert.deepEqual(await caller.evaluate(() => window.requests), { audio: 0, video: 0, display: 0 });
+  } finally {
+    await browser.close();
+  }
+});
+
 test("stopping a screen share and reconnecting signaling preserves the call", {
   skip: !process.env.ROOMS_VIDEO_TEST_URL,
   timeout: 100_000,
@@ -691,6 +747,8 @@ test("moderation preserves the remaining call connections and rekeys live video 
     await decide("waiting-list", "Guest", "Admit");
     await guest.locator("#join-voice").click();
     await guest.waitForFunction(() => document.querySelector("#camera-grid video")?.videoWidth > 0);
+    await guest.reload();
+    await guest.waitForFunction(() => document.querySelector("#camera-grid video")?.videoWidth > 0);
     await decide("member-list", "Guest", "Promote");
     await decide("member-list", "Guest", "Demote");
     const waiting = await request("Waiting");
@@ -700,6 +758,9 @@ test("moderation preserves the remaining call connections and rekeys live video 
     admin.once("dialog", dialog => dialog.accept());
     await admin.getByRole("button", { name: "Kick Guest", exact: true }).click();
     await guest.locator("#lobby").waitFor();
+    await guest.reload();
+    await guest.locator("#join-lobby").waitFor();
+    assert.ok(await guest.locator("#call-controls").isHidden());
     for (const page of [admin, viewer]) {
       await page.waitForFunction(() => window.mediaEpoch !== window.initialEpoch &&
         document.getElementById("room-status").textContent === "2 online · 2 in call");
