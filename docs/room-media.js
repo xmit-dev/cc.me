@@ -202,7 +202,19 @@ export class RoomMedia {
     };
     $("close-call-view").onclick = closeCallView;
     for (const layout of ["speaker", "gallery"]) $(layout + "-layout").onclick = () => { this.pinned = null; this.layout = layout; this.render(); };
-    $("share-screen").onclick = () => this.shareDisplay();
+    $("share-screen").onclick = event => {
+      if (rtc.display || rtc.shareAudio) {
+        event.preventDefault();
+        this.stopSharing();
+        rtc.update();
+      }
+    };
+    $("screen-menu").onclick = event => {
+      const mode = event.target.closest("[data-share]")?.dataset.share;
+      if (!mode) return;
+      $("screen-menu").hidePopover();
+      this.shareDisplay(mode);
+    };
     $("retry-video").onclick = () => rtc.broker?.join();
     rtc.onVideoReaction = (target, emoji, nickname) => this.showReaction(target, emoji, nickname);
     $("media-error").textContent = "";
@@ -323,27 +335,44 @@ export class RoomMedia {
     this.rtc.update();
   }
 
-  async shareDisplay() {
+  stopSharing() {
+    this.rtc.display?.getTracks().forEach(track => track.stop());
+    this.rtc.shareAudio?.stop();
+    this.rtc.display = this.rtc.shareAudio = null;
+  }
+
+  async shareDisplay(mode) {
     const rtc = this.rtc;
-    if (rtc.display) {
-      rtc.display.getTracks().forEach(track => track.stop());
-      rtc.display = null; rtc.update();
-      return;
-    }
-    if (!rtc.inCall || this.pending.has("display") || !navigator.mediaDevices?.getDisplayMedia) return;
+    if (!rtc.inCall || rtc.display || rtc.shareAudio || this.pending.has("display") || !navigator.mediaDevices?.getDisplayMedia) return;
     const epoch = this.generation;
     this.pending.add("display"); this.render();
     $("media-error").textContent = "";
     try {
-      const media = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      const wantAudio = mode !== "display";
+      // The screen capture API requires video, even when only audio will be published.
+      const media = await navigator.mediaDevices.getDisplayMedia({ video: true,
+        audio: wantAudio && { restrictOwnAudio: true }, systemAudio: wantAudio ? "include" : "exclude",
+        windowAudio: wantAudio ? "window" : "exclude" });
       if (this.generation !== epoch) { media.getTracks().forEach(t => t.stop()); return; }
-      const track = media.getVideoTracks()[0];
-      if (!track || track.readyState !== "live") return;
-      track.contentHint = "detail";
-      rtc.display = media;
-      track.onended = () => {
-        if (rtc.display === media) { rtc.display = null; rtc.update(); }
-      };
+      const video = mode !== "audio" && media.getVideoTracks().find(t => t.readyState === "live");
+      const audio = wantAudio && media.getAudioTracks().find(t => t.readyState === "live");
+      for (const track of media.getTracks()) if (track !== video && track !== audio) track.stop();
+      if (video) {
+        video.contentHint = "detail";
+        const display = rtc.display = new MediaStream([video]);
+        video.onended = () => {
+          if (rtc.display === display) { this.stopSharing(); rtc.update(); }
+        };
+      }
+      if (audio) {
+        rtc.shareAudio = audio;
+        audio.onended = () => {
+          if (rtc.shareAudio === audio) { rtc.shareAudio = null; rtc.update(); }
+        };
+      } else if (wantAudio) {
+        $("media-error").textContent = (video ? "Sharing display only. " : "") +
+          "No computer audio was captured. Choose a source that offers audio and enable audio in the browser picker.";
+      }
     } catch (error) {
       if (epoch === this.generation && !["NotAllowedError", "AbortError"].includes(error.name))
         $("media-error").textContent = "Screen sharing unavailable. Check screen recording access in your browser.";
@@ -457,8 +486,9 @@ export class RoomMedia {
     this.lead = null;
     this.pinned = null;
     closeCallView();
-    for (const stream of [this.rtc.stream, this.rtc.camera, this.rtc.display]) stream?.getTracks().forEach(track => track.stop());
-    this.rtc.stream = this.rtc.camera = this.rtc.display = null;
+    this.stopSharing();
+    for (const stream of [this.rtc.stream, this.rtc.camera]) stream?.getTracks().forEach(track => track.stop());
+    this.rtc.stream = this.rtc.camera = null;
     this.deafened = false;
     this.stopMeter();
     $("media-error").textContent = "";
@@ -498,7 +528,14 @@ export class RoomMedia {
 
     this.renderRoster(people);
 
-    const audible = new Map((rtc.inCall ? others : []).filter(peer => peer.voice && peer.remoteAudio).map(peer => [peer.id, peer.remoteAudio]));
+    const broker = rtc.broker;
+    const audible = new Map();
+    for (const peer of others) {
+      if (!rtc.inCall || !peer.voice) continue;
+      if (peer.remoteAudio) audible.set(peer.id, peer.remoteAudio);
+      const shared = peer.shareAudio && (broker ? broker.streams.get(peer.brokerId + "/screen_share_audio") : peer.remoteShareAudio);
+      if (shared) audible.set("share/" + peer.id, shared);
+    }
     for (const [id, player] of this.audio) {
       if (audible.has(id)) continue;
       player.srcObject = null; player.remove(); this.audio.delete(id);
@@ -508,26 +545,28 @@ export class RoomMedia {
       if (!player) {
         player = document.createElement("audio");
         player.muted = this.deafened || Boolean(this.output);
-        player.srcObject = stream;
         this.audio.set(id, player);
         $("voice-audio").append(player);
         if (this.output) this.routeAudio(player).catch(() => {
           if (this.audio.get(id) === player) $("media-error").textContent = "Selected speaker unavailable. Choose an output beside the headphones.";
         });
+      }
+      if (player.srcObject !== stream) {
+        player.srcObject = stream;
         player.play().catch(() => { if (this.audio.get(id) === player) $("play-voice").hidden = false; });
       }
       player.muted = this.deafened || (player.sinkId || "") !== this.output;
     }
     if (!this.audio.size) $("play-voice").hidden = true;
 
-    const broker = rtc.broker;
     const waiting = broker && !broker.identity;
     $("broker-status").textContent = rtc.inCall && rtc.id && waiting ? broker.error || "Connecting encrypted video…" : "";
     $("retry-video").hidden = !(rtc.inCall && broker?.error);
     $("toggle-camera").disabled ||= Boolean(waiting && !rtc.camera);
     $("share-screen").hidden = !navigator.mediaDevices?.getDisplayMedia;
-    $("share-screen").disabled = this.pending.has("display") || Boolean(waiting && !rtc.display);
-    pressed("share-screen", Boolean(rtc.display), rtc.display ? "Stop sharing screen" : "Share screen");
+    const sharing = rtc.display && rtc.shareAudio ? "display and computer audio" : rtc.shareAudio ? "computer audio" : rtc.display ? "display" : "";
+    $("share-screen").disabled = this.pending.has("display") || Boolean(waiting && !sharing);
+    pressed("share-screen", Boolean(sharing), sharing ? "Stop sharing " + sharing : "Share display or computer audio");
 
     this.directPreview.setTrack(!broker && rtc.inCall ? rtc.camera?.getVideoTracks()[0] ?? null : null);
     const selfCamera = broker ? broker.previewStream : this.directPreview.stream;

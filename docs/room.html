@@ -91,7 +91,12 @@
                   </fieldset>
                 </div>
               </div>
-              <button type="button" class="call-button" id="share-screen" title="Share screen" aria-label="Share screen" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-share-display"/></svg></button>
+              <button type="button" class="call-button" id="share-screen" popovertarget="screen-menu" aria-haspopup="dialog" title="Share display or computer audio" aria-label="Share display or computer audio" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-share-display"/></svg></button>
+              <div class="device-menu" popover id="screen-menu" role="dialog" aria-label="Choose what to share">
+                <button type="button" data-share="display">Display only</button>
+                <button type="button" data-share="audio">Computer audio only</button>
+                <button type="button" data-share="both">Display and computer audio</button>
+              </div>
               <button type="button" class="call-button" id="call-view" title="Call view" aria-label="Call view" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-gallery"/></svg></button>
               <button type="button" class="call-button hangup" id="leave-voice" aria-label="Leave call" title="Leave call"><svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg></button>
             </div>

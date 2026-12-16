@@ -1,4 +1,4 @@
-// One encrypted RTP publication per source. Chat, audio and file transfers use the peer mesh.
+// One encrypted RTP publication per camera, display and computer audio source. Voice uses the peer mesh.
 async function encryptedRelay(sdk, key, session) {
   const provider = session.provider = new sdk.ExternalE2EEKeyProvider();
   await installKey(session, key);
@@ -122,7 +122,7 @@ export class VideoBroker {
   }
 
   accepts(identity, source) {
-    return this.rtc.inCall && this.rtc.receiveVideo && ["camera", "screen_share"].includes(source) &&
+    return this.rtc.inCall && (source === "screen_share_audio" || (this.rtc.receiveVideo && ["camera", "screen_share"].includes(source))) &&
       Array.from(this.rtc.peers.values()).some(p => p.ready && p.voice && p.brokerId === identity);
   }
 
@@ -140,7 +140,7 @@ export class VideoBroker {
       }
     }
     for (const p of this.call?.relay?.remoteParticipants.values() || []) {
-      for (const pub of p.videoTrackPublications.values()) {
+      for (const pub of p.trackPublications.values()) {
         const wanted = pub.isEncrypted && this.accepts(p.identity, pub.source);
         if (pub.isDesired !== wanted) pub.setSubscribed(wanted);
       }
@@ -208,24 +208,27 @@ export class VideoBroker {
     if (!call || !this.identity) return;
     if (!this.rtc.camera && call.preview) this.stopPreview(call);
     call.writes = call.writes.then(async () => {
-      for (const [kind, source] of [["camera", "camera"], ["display", "screen_share"]]) {
+      for (const [source, track] of [
+        ["camera", this.rtc.camera?.getVideoTracks()[0]],
+        ["screen_share", this.rtc.display?.getVideoTracks()[0]],
+        ["screen_share_audio", this.rtc.shareAudio],
+      ]) {
         if (this.call !== call) return;
         const local = call.relay.localParticipant;
-        const track = this.rtc[kind]?.getVideoTracks()[0];
-        const previous = call.tracks.get(kind);
+        const previous = call.tracks.get(source);
         if (previous === track) continue;
         if (previous) await local.unpublishTrack(previous, false);
-        call.tracks.delete(kind);
+        call.tracks.delete(source);
         if (track && track.readyState === "live" && this.call === call) {
           if (!local.isE2EEEnabled) throw new Error("Encryption unavailable");
-          const publication = await local.publishTrack(track, { source, name: kind, simulcast: false,
-            backupCodec: false, degradationPreference: kind === "display" ? "maintain-resolution" : "balanced" });
+          const publication = await local.publishTrack(track, { source, name: source, simulcast: false,
+            backupCodec: false, degradationPreference: source === "screen_share" ? "maintain-resolution" : "balanced" });
           if (!publication.isEncrypted) throw new Error("Encryption unavailable");
-          call.tracks.set(kind, track);
-          if (kind === "camera" && this.call === call && this.rtc.camera && !call.preview) this.startPreview(call);
+          call.tracks.set(source, track);
+          if (source === "camera" && this.call === call && this.rtc.camera && !call.preview) this.startPreview(call);
         }
       }
-    }).catch(() => this.fail(call, "Could not publish encrypted video."));
+    }).catch(() => this.fail(call, "Could not publish encrypted media."));
   }
 
   fail(call, message, retry = true) {

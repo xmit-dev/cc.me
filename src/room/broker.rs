@@ -1,4 +1,4 @@
-//! Issue short-lived, video-only credentials for the same-origin LiveKit SFU.
+//! Issue short-lived camera and screen-sharing credentials for the same-origin LiveKit SFU.
 use super::{Engine, URL_SAFE_NO_PAD, Value, json};
 use ring::hmac;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -45,7 +45,7 @@ impl Broker {
         let mut grant = json!({"roomJoin": true, "room": namespace, "canPublish": !preview,
                                "canSubscribe": true, "canPublishData": false});
         if !preview {
-            grant["canPublishSources"] = json!(["camera", "screen_share"]);
+            grant["canPublishSources"] = json!(["camera", "screen_share", "screen_share_audio"]);
         }
         let claims = json!({
             "iss": self.issuer, "sub": subject, "nbf": now.saturating_sub(5), "exp": now + 120,
@@ -93,7 +93,7 @@ mod tests {
         assert!(preview["video"].get("canPublishSources").is_none());
         assert_eq!(
             open["video"]["canPublishSources"],
-            json!(["camera", "screen_share"])
+            json!(["camera", "screen_share", "screen_share_audio"])
         );
         assert_eq!(open["video"]["canPublishData"], false);
         assert!(open["exp"].as_u64().unwrap() - open["nbf"].as_u64().unwrap() <= 125);

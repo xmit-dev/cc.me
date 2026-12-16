@@ -80,13 +80,16 @@ then use **Latest messages** to return.
 enables the voice controls. Mute switches off your microphone and deafen silences
 incoming audio. **Hide video** pauses incoming cameras and shared screens. **Show video**
 resumes them. Click the camera icon to toggle your webcam. Its dropdown
-arrow selects a 360p, 720p, or 1080p target. **Share screen** opens the
-browser’s display picker. The camera and display can run together. Sharing
+arrow selects a 360p, 720p, or 1080p target. The share button offers **Display only**,
+**Computer audio only**, or **Display and computer audio**. For computer audio,
+choose a source that supports audio and enable sound in the browser picker.
+In audio-only mode, Rooms discards the captured video before publishing.
+Microphone mute is independent of computer audio. Sharing
 ends when you stop it in Rooms, stop capture in the browser, or leave the
 call. A signaling reconnect automatically restores the call for admitted
 participants, preserving microphone, camera, and deafen settings. The video relay
 retries transient failures with increasing delays up to 30 seconds. **Retry video**
-starts an immediate attempt. Screen sharing sends video only.
+starts an immediate attempt.
 **Call view** fills the browser window. The expand button in the top right enters
 fullscreen. Use it again to return to the window, or close Call view to return
 to the room and stay on the call. Move the pointer, tap, or use Tab to reach
@@ -135,9 +138,9 @@ The deduplication marker expires at the UTC day boundary. The public
 ### Encrypted video relay
 
 With `ROOMS_VIDEO_API_KEY` and `ROOMS_VIDEO_API_SECRET` configured, the gateway
-issues two-minute, video-only LiveKit join tickets on the admitted room socket.
-Expose the SFU’s `/rtc` signaling endpoint on the same origin. Each source
-publishes one VP8 encoding, with simulcast and backup codecs disabled. Audio
+issues two-minute LiveKit join tickets for camera, display and computer audio on the admitted room socket.
+Expose the SFU’s `/rtc` signaling endpoint on the same origin. Each video source
+publishes one VP8 encoding, with simulcast and backup codecs disabled. Microphone audio
 and file transfers continue over peer connections. The eight-person room
 limit still applies. A deployment without the SFU settings uses direct WebRTC.
 
@@ -145,7 +148,7 @@ The browser derives a dedicated 256-bit media key from the invite fragment and
 uses LiveKit’s encoded-frame encryption before publishing. The SFU receives
 opaque room and participant IDs, track types, routing information and traffic
 timing. Nicknames and media keys stay with the browsers. Clients subscribe
-only to encrypted video from connected room peers. A camera publisher uses a
+only to encrypted publications from connected room peers. A camera publisher uses a
 receive-only SFU session to decode their own encrypted camera for self-preview.
 This adds one return stream and keeps a single upload. Direct calls use a
 local WebRTC encoder and decoder that follow the first active peer’s codec,

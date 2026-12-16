@@ -228,6 +228,7 @@ test("stopping a screen share and reconnecting signaling preserves the call", {
     await viewer.locator("#deafen-voice").click();
     await presenter.locator("#toggle-camera").click();
     await presenter.locator("#share-screen").click();
+    await presenter.getByRole("button", { name: "Display only", exact: true }).click();
     await viewer.waitForFunction(() => document.querySelector("#stage-screen video")?.videoWidth > 0);
     await presenter.locator("#share-screen").click();
     await viewer.locator("#stage-screen video").waitFor({ state: "detached" });
@@ -250,6 +251,118 @@ test("stopping a screen share and reconnecting signaling preserves the call", {
     await expectPresence("2 online · 1 in call");
     await presenter.locator("#leave-voice").click();
     await expectPresence("2 online");
+  } finally {
+    await browser.close();
+  }
+});
+
+for (const relay of [true, false]) test("display and computer audio can be shared independently over " + (relay ? "the encrypted relay" : "direct WebRTC"), {
+  skip: !process.env.ROOMS_VIDEO_TEST_URL, timeout: 90_000,
+}, async () => {
+  const { url, browser } = await videoFixture();
+  try {
+    const presenter = await browser.newPage({ permissions: ["microphone", "camera"] });
+    const viewer = await browser.newPage({ permissions: ["microphone"] });
+    await presenter.addInitScript(() => {
+      navigator.mediaDevices.getDisplayMedia = async options => {
+        window.captureOptions = options;
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        if (options.audio && !window.omitAudio) {
+          const ctx = window.toneContext ||= new AudioContext();
+          await ctx.resume();
+          if (!window.tone) {
+            window.tone = ctx.createOscillator();
+            window.tone.frequency.value = 1100;
+            window.tone.start();
+          }
+          const dest = ctx.createMediaStreamDestination();
+          window.tone.connect(dest);
+          stream.addTrack(dest.stream.getAudioTracks()[0]);
+        }
+        window.capture = stream;
+        return stream;
+      };
+    });
+    for (const page of [presenter, viewer]) {
+      if (!relay) await page.routeWebSocket(/\/rooms\/ws\//, ws => {
+        const server = ws.connectToServer();
+        server.onMessage(data => {
+          const message = JSON.parse(data);
+          if ("videoBroker" in message) message.videoBroker = false;
+          ws.send(JSON.stringify(message));
+        });
+      });
+      await page.goto(url.href);
+      await page.locator("#join-voice").click();
+      await page.waitForFunction(() => document.getElementById("mute-voice").getAttribute("aria-pressed") === "false");
+    }
+    await presenter.locator("#mute-voice").click();
+    await viewer.locator("#voice-audio audio").waitFor({ state: "attached" });
+    const share = async label => {
+      await presenter.locator("#share-screen").click();
+      await presenter.getByRole("button", { name: label, exact: true }).click();
+    };
+    const screen = viewer.locator("#stage-screen video");
+    const audioCount = count => viewer.waitForFunction(n => document.querySelectorAll("#voice-audio audio").length === n, count);
+    const toneReceived = async () => {
+      await audioCount(2);
+      await viewer.waitForFunction(async () => {
+        const ctx = window.meterContext ||= new AudioContext();
+        await ctx.resume();
+        const meters = window.meters ||= new WeakMap();
+        return [...document.querySelectorAll("#voice-audio audio")].some(player => {
+          const stream = player.srcObject;
+          if (!stream) return false;
+          if (!meters.has(stream)) {
+            const analyser = ctx.createAnalyser();
+            ctx.createMediaStreamSource(stream).connect(analyser);
+            meters.set(stream, analyser);
+          }
+          const meter = meters.get(stream);
+          const bins = new Uint8Array(meter.frequencyBinCount);
+          meter.getByteFrequencyData(bins);
+          return bins[Math.round(1100 * meter.fftSize / ctx.sampleRate)] > 150;
+        });
+      });
+    };
+    await share("Computer audio only");
+    await toneReceived();
+    assert.ok(await presenter.evaluate(() => window.capture.getVideoTracks()[0].readyState === "ended"));
+    assert.equal(await screen.count(), 0);
+    await viewer.locator("#hide-video").click();
+    await viewer.locator("#deafen-voice").click();
+    assert.ok(await viewer.locator("#voice-audio audio").evaluateAll(els => els.every(el => el.muted)));
+    await viewer.locator("#deafen-voice").click();
+    assert.ok(await viewer.locator("#voice-audio audio").evaluateAll(els => els.every(el => !el.muted)));
+    await presenter.getByRole("button", { name: "Stop sharing computer audio", exact: true }).click();
+    await audioCount(1);
+    await viewer.locator("#hide-video").click();
+    await share("Display and computer audio");
+    await toneReceived();
+    await viewer.waitForFunction(() => document.querySelector("#stage-screen video")?.videoWidth > 0);
+    await presenter.evaluate(() => {
+      const video = window.capture.getVideoTracks()[0];
+      video.stop();
+      video.dispatchEvent(new Event("ended"));
+    });
+    await screen.waitFor({ state: "detached" });
+    await audioCount(1);
+    assert.ok(await presenter.evaluate(() => window.capture.getTracks().every(t => t.readyState === "ended")));
+    await presenter.evaluate(() => { window.omitAudio = true; });
+    await share("Computer audio only");
+    await presenter.locator("#media-error").filter({ hasText: "No computer audio was captured" }).waitFor();
+    assert.ok(await presenter.evaluate(() => window.capture.getTracks().every(t => t.readyState === "ended")));
+    assert.equal(await screen.count(), 0);
+    await share("Display and computer audio");
+    await presenter.locator("#media-error").filter({ hasText: "Sharing display only" }).waitFor();
+    await viewer.waitForFunction(() => document.querySelector("#stage-screen video")?.videoWidth > 0);
+    await presenter.getByRole("button", { name: "Stop sharing display", exact: true }).click();
+    await screen.waitFor({ state: "detached" });
+    await share("Display only");
+    await viewer.waitForFunction(() => document.querySelector("#stage-screen video")?.videoWidth > 0);
+    assert.equal(await presenter.evaluate(() => window.captureOptions.audio), false);
+    await audioCount(1);
+    assert.equal(await presenter.locator("#room-status").textContent(), "2 online · 2 in call");
   } finally {
     await browser.close();
   }

@@ -50,6 +50,7 @@ export class RoomConnections {
   stream = null;
   camera = null;
   display = null;
+  shareAudio = null;
   receiveVideo = true;
   nickname = "";
   speaking = false;
@@ -115,7 +116,7 @@ export class RoomConnections {
     const id = this.id;
     this.outgoing = this.outgoing.then(async () => {
       if (!id || this.id !== id) return;
-      const message = await encrypt(this.key, { ...signal, directDisplay: !this.broker, batchIce: true, instance: this.instance, from: id });
+      const message = await encrypt(this.key, { ...signal, directDisplay: !this.broker, directShareAudio: !this.broker, batchIce: true, instance: this.instance, from: id });
       if (this.id === id) this.transport(message);
     }).catch(() => {});
   }
@@ -254,6 +255,7 @@ class Peer {
   constructor(room, id, capabilities) {
     this.instance = capabilities.instance;
     this.directDisplay = capabilities.directDisplay === true && !room.broker;
+    this.directShareAudio = capabilities.directShareAudio === true && !room.broker;
     this.directCamera = !room.broker || capabilities.directDisplay !== false;
     this.localCandidates = [];
     this.room = room;
@@ -276,7 +278,10 @@ class Peer {
       else channel.close();
     };
     this.pc.ontrack = ({ track, transceiver }) => {
-      if (track.kind === "audio") this.remoteAudio = new MediaStream([track]);
+      if (track.kind === "audio") {
+        const audio = this.pc.getTransceivers().filter(t => t.receiver.track.kind === "audio");
+        this[audio.indexOf(transceiver) === 1 ? "remoteShareAudio" : "remoteAudio"] = new MediaStream([track]);
+      }
       if (track.kind === "video") {
         track.enabled = this.room.receiveVideo;
         const cameras = this.pc.getTransceivers().filter(t => t.receiver.track.kind === "video");
@@ -301,6 +306,7 @@ class Peer {
     this.audioSender = this.pc.addTransceiver("audio", { direction: "sendrecv" }).sender;
     if (this.directCamera) this.videoSender = this.pc.addTransceiver("video", { direction: "sendrecv" }).sender;
     if (this.directDisplay) this.displaySender = this.pc.addTransceiver("video", { direction: "sendrecv" }).sender;
+    if (this.directShareAudio) this.shareAudioSender = this.pc.addTransceiver("audio", { direction: "sendrecv" }).sender;
     this.attachCatalog(this.pc.createDataChannel("catalog"));
     await this.pc.setLocalDescription(await this.pc.createOffer());
     this.sendSignal({ description: this.pc.localDescription });
@@ -320,7 +326,10 @@ class Peer {
         if (signal.description.type === "offer") {
           for (const transceiver of this.pc.getTransceivers()) {
             transceiver.direction = "sendrecv";
-            if (transceiver.receiver.track.kind === "audio") this.audioSender = transceiver.sender;
+            if (transceiver.receiver.track.kind === "audio") {
+              if (!this.audioSender) this.audioSender = transceiver.sender;
+              else this.shareAudioSender = transceiver.sender;
+            }
             if (transceiver.receiver.track.kind === "video") {
               if (!this.videoSender) this.videoSender = transceiver.sender;
               else this.displaySender = transceiver.sender;
@@ -401,6 +410,7 @@ class Peer {
         this.muted = update.muted === true;
         this.video = update.video === true;
         this.display = update.display === true;
+        this.shareAudio = update.shareAudio === true;
         this.brokerId = typeof update.brokerId === "string" && FILE_ID.test(update.brokerId) ? update.brokerId : null;
         this.room.broker?.subscribe();
         this.receiveVideo = update.receiveVideo !== false;
@@ -417,7 +427,8 @@ class Peer {
     const { inCall, stream, camera, nickname, speaking } = this.room;
     this.catalog.send(JSON.stringify({
       voice: inCall, muted: !stream?.getAudioTracks()[0]?.enabled,
-      video: Boolean(camera), display: Boolean(this.room.display), brokerId: this.room.broker?.identity, receiveVideo: this.room.receiveVideo, nick: nickname, speaking,
+      video: Boolean(camera), display: Boolean(this.room.display), shareAudio: Boolean(this.room.shareAudio),
+      brokerId: this.room.broker?.identity, receiveVideo: this.room.receiveVideo, nick: nickname, speaking,
     }));
   }
 
@@ -450,10 +461,12 @@ class Peer {
       const direct = !this.room.broker && this.voice && this.receiveVideo;
       const display = direct ? this.room.display?.getVideoTracks()[0] ?? null : null;
       const video = direct ? this.room.camera?.getVideoTracks()[0] ?? null : null;
+      const shareAudio = this.voice && !this.room.broker ? this.room.shareAudio : null;
       const changes = [];
       if (this.audioSender && this.audioSender.track !== audio) changes.push(this.audioSender.replaceTrack(audio));
       if (this.videoSender && this.videoSender.track !== video) changes.push(this.videoSender.replaceTrack(video));
       if (this.displaySender && this.displaySender.track !== display) changes.push(this.displaySender.replaceTrack(display));
+      if (this.shareAudioSender && this.shareAudioSender.track !== shareAudio) changes.push(this.shareAudioSender.replaceTrack(shareAudio));
       await Promise.all(changes);
     }).catch(() => this.fail());
   }
