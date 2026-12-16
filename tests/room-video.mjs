@@ -23,6 +23,7 @@ test("one encrypted video upload serves multiple viewers and a wrong media key c
   timeout: 100_000,
 }, async () => {
   const { url, browser } = await videoFixture();
+  const relayJoins = new Map();
   async function join(wrongKey = false) {
     const context = await browser.newContext({ permissions: ["microphone", "camera"] });
     await context.addInitScript(wrong => {
@@ -43,6 +44,15 @@ test("one encrypted video upload serves multiple viewers and a wrong media key c
       }
     }, wrongKey);
     const page = await context.newPage();
+    const joins = { tickets: 0, sockets: 0 };
+    relayJoins.set(page, joins);
+    page.on("websocket", socket => {
+      const path = new URL(socket.url()).pathname;
+      if (path === "/rtc" || path.startsWith("/rtc/")) joins.sockets++;
+      if (path.startsWith("/rooms/ws/")) socket.on("framesent", ({ payload }) => {
+        if (typeof payload === "string" && JSON.parse(payload).type === "video_ticket") joins.tickets++;
+      });
+    });
     await page.goto(url.href);
     await page.locator("#join-voice").click();
     return page;
@@ -68,12 +78,13 @@ test("one encrypted video upload serves multiple viewers and a wrong media key c
     const preview = await dimensions(sender);
     assert.ok(preview[0] <= 640 && preview[1] <= 360);
     assert.ok(await sender.locator("#camera-grid video").evaluate(video =>
-      window.testConnections.some(pc => pc.getReceivers().some(receiver =>
+      window.testConnections.some(pc => pc.getConfiguration().iceServers.length === 0 && pc.getReceivers().some(receiver =>
         receiver.track === video.srcObject.getVideoTracks()[0]))));
     for (let i = 0; i < 2; i++) {
       const viewer = await join();
       await viewer.waitForFunction(() => document.querySelector("#camera-grid video")?.videoWidth > 0);
-      assert.deepEqual(await dimensions(viewer), preview);
+      const [width, height] = await dimensions(viewer);
+      assert.ok(width <= 640 && height <= 360);
     }
     const wrong = await join(true);
     // Wait for actual inbound encrypted RTP before checking that decoding failed.
@@ -87,7 +98,9 @@ test("one encrypted video upload serves multiple viewers and a wrong media key c
     assert.ok(incoming.some(r => r.packetsReceived > 30));
     assert.ok(incoming.every(r => !r.framesDecoded));
     assert.equal(await wrong.locator("#video-stage video").evaluateAll(videos => videos.some(v => v.videoWidth > 0)), false);
-    assert.equal((await sender.evaluate(stats, "outbound-rtp")).filter(r => r.framesEncoded > 0).length, 1);
+    // Chromium encodes once for the local preview and once for all relay viewers.
+    assert.equal((await sender.evaluate(stats, "outbound-rtp")).filter(r => r.framesEncoded > 0).length, 2);
+    assert.deepEqual(relayJoins.get(sender), { tickets: 1, sockets: 1 });
   } finally {
     await browser.close();
   }
@@ -566,8 +579,9 @@ test("an encrypted relay disconnect retries automatically while voice stays join
     await page.waitForFunction(() => document.querySelector("#camera-grid video")?.videoWidth > 0);
     await page.evaluate(() => window.dropVideo());
     await page.locator("#broker-status").getByText(/Retrying/).waitFor();
-    await page.waitForFunction(() => window.videoConnections.length >= 4 &&
+    await page.waitForFunction(() => window.videoConnections.length >= 2 &&
       document.querySelector("#camera-grid video")?.videoWidth > 0);
+    assert.equal(await page.evaluate(() => window.videoConnections.length), 2);
     assert.equal(await page.locator("#mute-voice").getAttribute("aria-pressed"), "true");
     assert.ok(await page.locator("#join-voice").isHidden());
   } finally {

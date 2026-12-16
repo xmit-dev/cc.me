@@ -71,7 +71,7 @@ export class RoomAccess {
       const text = $("conduct-edit").value.trim();
       if (text === this.editVersion) { $("access-status").textContent = "Code of conduct saved."; return; }
       this.run(async () => {
-        const data = text ? await encrypt(key, ["conduct", text]) : null;
+        const data = text ? await encrypt(key, ["conduct", text], 32_000) : null;
         await this.post("set_code", {data,revision:this.editRevision});
         this.editVersion = undefined;
         $("access-status").textContent = "Code of conduct saved.";
@@ -117,7 +117,7 @@ export class RoomAccess {
   }
   label() {
     const name = (this.state?.admitted ? $("chat-nickname") : $("lobby-name")).value.trim() || "Guest";
-    return encrypt(this.key, ["nickname", name.slice(0,80)]);
+    return encrypt(this.key, ["nickname", name.slice(0,80)], 1024);
   }
   async read(data, kind) {
     if (!data) return "";

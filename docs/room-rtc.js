@@ -22,10 +22,23 @@ export function base64url(bytes) {
   return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
-export async function encrypt(key, signal) {
+export function encodeRoomJson(value, wireLimit) {
+  const json = encoder.encode(JSON.stringify(value));
+  if (wireLimit === undefined) return json;
+  // The wire limit is in unpadded base64url characters, including the IV and GCM tag.
+  const maxBytes = Math.floor(wireLimit * 3 / 4) - 12 - 16;
+  const paddedSize = Math.min(Math.ceil(json.length / 256) * 256, maxBytes);
+  if (paddedSize <= json.length) return json;
+  // Older clients already accept trailing JSON whitespace.
+  const padded = new Uint8Array(paddedSize).fill(0x20);
+  padded.set(json);
+  return padded;
+}
+
+export async function encrypt(key, value, wireLimit) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv }, key, encoder.encode(JSON.stringify(signal)),
+    { name: "AES-GCM", iv }, key, encodeRoomJson(value, wireLimit),
   );
   const sealed = new Uint8Array(iv.length + ciphertext.byteLength);
   sealed.set(iv);

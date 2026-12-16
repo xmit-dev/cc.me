@@ -59,7 +59,7 @@ export class RoomTitle {
     try {
       if (previous !== this.data) throw new Error("The room name changed. Reopen the editor to edit the current name.");
       if (text !== this.text) {
-        const data = await encrypt(this.key, ["title", text]);
+        const data = await encrypt(this.key, ["title", text], 2048);
         if (this.closed || !this.editable) return;
         await this.save(previous, data);
         if (this.data === previous) await this.receive(data);

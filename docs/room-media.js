@@ -184,7 +184,7 @@ export class RoomMedia {
     this.access = access;
     this.rosterChanged = rosterChanged;
     this.rememberCall = rememberCall;
-    this.directPreview = new DirectCameraPreview(rtc);
+    this.cameraPreview = new DirectCameraPreview(rtc);
     this.devices = new CallDevices(this);
     this.output = this.devices.selected.audiooutput;
     this.quality = "720";
@@ -478,7 +478,7 @@ export class RoomMedia {
     this.output = this.devices.selected.audiooutput;
     this.pending.clear();
     this.rtc.inCall = false;
-    this.directPreview.close();
+    this.cameraPreview.close();
     this.rtc.broker?.leave();
     clearTimeout(this.speakerTimer);
     this.lead = null;
@@ -575,10 +575,9 @@ export class RoomMedia {
     $("share-audio").disabled = $("share-screen").disabled;
     $("share-audio").textContent = rtc.shareAudio ? "Stop sharing computer audio" : "Share computer audio only…";
 
-    this.directPreview.setTrack(!broker && rtc.inCall ? rtc.camera?.getVideoTracks()[0] ?? null : null);
-    const selfCamera = broker ? broker.previewStream : this.directPreview.stream;
-    const previewFailed = broker ? broker.call?.preview?.failed : this.directPreview.failed;
-    $("preview-status").textContent = rtc.camera && !selfCamera ? previewFailed
+    this.cameraPreview.setTrack(rtc.inCall ? rtc.camera?.getVideoTracks()[0] ?? null : null);
+    const selfCamera = this.cameraPreview.stream;
+    $("preview-status").textContent = rtc.camera && !selfCamera ? this.cameraPreview.failed
       ? "Camera preview unavailable. Toggle your camera to retry." : "Connecting camera preview…" : "";
     const cameras = new Map(), participants = new Map(), screens = new Map();
     for (const p of people.filter(p => p.voice && rtc.inCall)) {

@@ -1,9 +1,11 @@
 import { DOMPurify, marked } from "./vendor.js";
-import { base64url } from "./rtc.js";
+import * as wire from "./rtc.js";
 import { emojiValue, reactionButton, rememberReaction } from "./reactions.js";
 import { nicknameCodes } from "./access.js";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+// A rolling deploy can serve this module alongside an older rtc.js.
+const { base64url, encodeRoomJson = value => encoder.encode(JSON.stringify(value)) } = wire;
 
 function decode64(value) {
   return Uint8Array.from(atob(value.replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0));
@@ -123,16 +125,16 @@ export class RoomChat {
     return new Uint8Array(await crypto.subtle.sign("HMAC", await this.author, encoder.encode(nonce)));
   }
 
-  async seal(message, context = "") {
+  async seal(message, context = "", wireLimit = 40_000) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const ciphertext = await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv, additionalData: encoder.encode(context) }, this.key, encoder.encode(JSON.stringify(message)),
+      { name: "AES-GCM", iv, additionalData: encoder.encode(context) }, this.key, encodeRoomJson(message, wireLimit),
     );
     const sealed = new Uint8Array(iv.length + ciphertext.byteLength);
     sealed.set(iv);
     sealed.set(new Uint8Array(ciphertext), iv.length);
     const data = base64url(sealed);
-    if (data.length > 40_000) throw new Error("The message is too large.");
+    if (data.length > wireLimit) throw new Error("The message is too large.");
     return data;
   }
 
@@ -182,7 +184,7 @@ export class RoomChat {
       const remove = this.reactionGroups.get(row)?.get(emoji)?.mine;
       const proof = await this.proof(tag);
       const owner = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", proof)));
-      const data = remove ? null : await this.seal([emoji, this.events.nickname()], `reaction/${id}/${owner}`);
+      const data = remove ? null : await this.seal([emoji, this.events.nickname()], `reaction/${id}/${owner}`, 1024);
       if (!row.isConnected) return;
       await this.mutate({ type: "react", id, proof: base64url(proof), data }, "Could not update this reaction. The message was removed or its reactions are full.");
       if (!remove) rememberReaction(emoji);
