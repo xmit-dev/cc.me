@@ -11,7 +11,7 @@ async function videoFixture() {
   const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || "playwright-core");
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_EXECUTABLE,
-    args: ["--use-fake-device-for-media-stream=device-count=2", "--use-fake-ui-for-media-stream",
+    args: ["--use-fake-device-for-media-stream=device-count=3", "--use-fake-ui-for-media-stream",
       "--autoplay-policy=no-user-gesture-required", "--disable-renderer-backgrounding",
       "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows"],
   });
@@ -77,9 +77,6 @@ test("one encrypted video upload serves multiple viewers and a wrong media key c
     await sender.waitForFunction(() => document.querySelector("#camera-grid video")?.videoWidth > 0);
     const preview = await dimensions(sender);
     assert.ok(preview[0] <= 640 && preview[1] <= 360);
-    assert.ok(await sender.locator("#camera-grid video").evaluate(video =>
-      window.testConnections.some(pc => pc.getConfiguration().iceServers.length === 0 && pc.getReceivers().some(receiver =>
-        receiver.track === video.srcObject.getVideoTracks()[0]))));
     for (let i = 0; i < 2; i++) {
       const viewer = await join();
       await viewer.waitForFunction(() => document.querySelector("#camera-grid video")?.videoWidth > 0);
@@ -98,9 +95,44 @@ test("one encrypted video upload serves multiple viewers and a wrong media key c
     assert.ok(incoming.some(r => r.packetsReceived > 30));
     assert.ok(incoming.every(r => !r.framesDecoded));
     assert.equal(await wrong.locator("#video-stage video").evaluateAll(videos => videos.some(v => v.videoWidth > 0)), false);
-    // Chromium encodes once for the local preview and once for all relay viewers.
-    assert.equal((await sender.evaluate(stats, "outbound-rtp")).filter(r => r.framesEncoded > 0).length, 2);
+    // The local preview needs no additional encoder.
+    assert.equal((await sender.evaluate(stats, "outbound-rtp")).filter(r => r.framesEncoded > 0).length, 1);
     assert.deepEqual(relayJoins.get(sender), { tickets: 1, sockets: 1 });
+  } finally {
+    await browser.close();
+  }
+});
+
+test("the room and call view show the captured camera directly, even with incoming video paused", {
+  skip: !process.env.ROOMS_VIDEO_TEST_URL, timeout: 45_000,
+}, async () => {
+  const { url, browser } = await videoFixture();
+  try {
+    const page = await browser.newPage({ permissions: ["microphone", "camera"] });
+    await page.goto(url.href);
+    await page.locator("#join-voice").click();
+    await page.locator("#hide-video").click();
+    await page.evaluate(() => {
+      const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async constraints => {
+        const stream = await capture(constraints);
+        if (constraints.video) window.camera = stream;
+        return stream;
+      };
+    });
+    await page.locator("#toggle-camera").click();
+    const playing = selector => page.waitForFunction(selector => {
+      const video = document.querySelector(selector);
+      return video?.srcObject === window.camera && video?.videoWidth > 0 &&
+        video.getVideoPlaybackQuality().totalVideoFrames > 12;
+    }, selector);
+    await playing("#camera-grid video");
+    await page.locator("#call-view").click();
+    await playing("#call-grid video");
+    await page.locator("#toggle-camera").click();
+    await page.locator("#camera-grid video").waitFor({ state: "detached" });
+    await page.locator("#call-grid video").waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => window.camera.getVideoTracks()[0].readyState), "ended");
   } finally {
     await browser.close();
   }
@@ -156,7 +188,8 @@ test("switching call devices keeps mute, deafen, camera quality and the active c
     await page.evaluate(() => { window.rejectMic = false; });
     await page.keyboard.press("Escape");
     await open("videoinput");
-    await menu("videoinput").getByRole("radio", { name: "fake_device_1", exact: true }).check();
+    // Chromium's second fake camera can produce frames that WebRTC cannot encode.
+    await menu("videoinput").getByRole("radio", { name: "fake_device_2", exact: true }).check();
     await menu("videoinput").getByRole("radio", { name: "360p", exact: true }).check();
     assert.equal(await page.evaluate(() => window.inputs.video.length), 0);
     await page.keyboard.press("Escape");
@@ -171,7 +204,7 @@ test("switching call devices keeps mute, deafen, camera quality and the active c
       return old.readyState === "ended" && next?.getSettings().deviceId === id && next.getSettings().height <= 360;
     }, cameraId);
     for (const participant of [page, peer]) {
-      // The replacement camera must reach both the compressed preview and the remote decoder.
+      // The replacement camera must reach both the local preview and the remote decoder.
       await participant.waitForFunction(() => {
         const video = document.querySelector("#camera-grid video");
         if (!video?.videoWidth) return false;

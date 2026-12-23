@@ -170,10 +170,6 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>(db: Store) -> Router<S> {
             get(|| async { script(include_str!("../docs/room-vendor.js")) }),
         )
         .route(
-            "/rooms/camera-preview.js",
-            get(|| async { script(include_str!("../docs/room-camera-preview.js")) }),
-        )
-        .route(
             "/rooms/devices.js",
             get(|| async { script(include_str!("../docs/room-devices.js")) }),
         )

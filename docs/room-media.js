@@ -1,7 +1,6 @@
 import { emojiValue, reactionButton, rememberReaction } from "./reactions.js";
 
 import { CallDevices } from "./devices.js";
-import { DirectCameraPreview } from "./camera-preview.js";
 import { nicknameCodes } from "./access.js";
 import { splitter } from "./workspace.js";
 
@@ -184,7 +183,6 @@ export class RoomMedia {
     this.access = access;
     this.rosterChanged = rosterChanged;
     this.rememberCall = rememberCall;
-    this.cameraPreview = new DirectCameraPreview(rtc);
     this.devices = new CallDevices(this);
     this.output = this.devices.selected.audiooutput;
     this.quality = "720";
@@ -478,7 +476,6 @@ export class RoomMedia {
     this.output = this.devices.selected.audiooutput;
     this.pending.clear();
     this.rtc.inCall = false;
-    this.cameraPreview.close();
     this.rtc.broker?.leave();
     clearTimeout(this.speakerTimer);
     this.lead = null;
@@ -575,15 +572,11 @@ export class RoomMedia {
     $("share-audio").disabled = $("share-screen").disabled;
     $("share-audio").textContent = rtc.shareAudio ? "Stop sharing computer audio" : "Share computer audio only…";
 
-    this.cameraPreview.setTrack(rtc.inCall ? rtc.camera?.getVideoTracks()[0] ?? null : null);
-    const selfCamera = this.cameraPreview.stream;
-    $("preview-status").textContent = rtc.camera && !selfCamera ? this.cameraPreview.failed
-      ? "Camera preview unavailable. Toggle your camera to retry." : "Connecting camera preview…" : "";
     const cameras = new Map(), participants = new Map(), screens = new Map();
     for (const p of people.filter(p => p.voice && rtc.inCall)) {
       const local = p.id === "local";
       const name = (p.nickname || "Guest") + (local ? " (you)" : "");
-      const camera = local ? rtc.camera && selfCamera : rtc.receiveVideo && p.video &&
+      const camera = local ? rtc.camera : rtc.receiveVideo && p.video &&
         (broker ? broker.streams.get(p.brokerId + "/camera") : p.remoteVideo);
       const display = local ? rtc.display : rtc.receiveVideo && p.display &&
         (broker ? broker.streams.get(p.brokerId + "/screen_share") : p.remoteDisplay);

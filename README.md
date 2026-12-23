@@ -152,9 +152,8 @@ uses LiveKit’s encoded-frame encryption before publishing. The SFU receives
 opaque room and participant IDs, track types, routing information and traffic
 timing. Nicknames and media keys stay with the browsers. Clients subscribe
 only to encrypted publications from connected room peers. The camera preview
-uses a WebRTC encoder and decoder within the browser. In direct calls the
-preview follows the first active peer’s codec, resolution, and available
-encoding limits. Individual connections can adapt differently. A browser without encoded
+shows the local camera stream directly, without an extra WebRTC connection
+or video encoding. A browser without encoded
 transforms can still join voice and text chat. If relay setup fails, retry
 video from the call toolbar. A kick changes the moderated SFU room namespace
 and closes the current calls. Remaining members can rejoin with fresh tickets.

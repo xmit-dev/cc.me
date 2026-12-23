@@ -365,7 +365,7 @@ dialog label, #join-room label { display: block; font-size: 13px; font-weight: 6
 .layout-choices button:hover { color: var(--ink); background: var(--surface); }
 .layout-choices button[aria-pressed=true] { color: var(--ink); background: var(--surface); border-color: var(--border); box-shadow: 0 1px 2px #0001; }
 .media-notices { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-:is(#broker-status,#preview-status):not(:empty) { padding: 4px 8px; color: var(--muted); font-size: 12px; }
+#broker-status:not(:empty) { padding: 4px 8px; color: var(--muted); font-size: 12px; }
 #pane-divider { grid-area: 2 / 1; }
 .room-divider { --divider-thickness: 10px; height: var(--divider-thickness); display: flex; align-items: center; gap: 5px; padding-inline: 9px; position: relative; cursor: row-resize; touch-action: none; user-select: none; background: var(--bg); border-block: 1px solid var(--border); z-index: 1; color: var(--muted); font: 600 12px system-ui,sans-serif; }
 .room-divider::after { content: ""; position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); width: 34px; height: 3px; border-radius: 2px; background: var(--muted); opacity: .65; }
