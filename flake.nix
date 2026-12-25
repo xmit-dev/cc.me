@@ -34,6 +34,7 @@
             filter = path: type:
               pkgs.lib.hasPrefix (toString ./docs + "/") path
               || path == toString ./docs
+              || (pkgs.lib.hasPrefix (toString ./src + "/") path && pkgs.lib.hasSuffix ".html" path)
               || craneLib.filterCargoSources path type;
           };
           strictDeps = true;
@@ -43,6 +44,8 @@
         cargoArtifacts = craneLib.buildDepsOnly commonArgs;
         cc-me = craneLib.buildPackage (commonArgs // {
           inherit cargoArtifacts;
+          # Flower's HTTP client loads the platform roots even in offline tests.
+          preCheck = "export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
         });
         # OpenCL proof-of-work solver (NVIDIA/AMD); Linux-only — macOS builds
         # pow/ with the system toolchain instead (see pow/README.md).

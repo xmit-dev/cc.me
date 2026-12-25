@@ -4,6 +4,10 @@ const sources = [
     metrics: { active_rooms: "Active rooms", messages: "Room messages", events: "Room events" },
   },
   {
+    url: "/outline/activity", hourly: "hours", daily: "days", retry: "Retry outline stats",
+    metrics: { active_outlines: "Active outlines", new_outlines: "New outlines", outline_updates: "Outline updates" },
+  },
+  {
     url: "/stats", hourly: "hourly", daily: "daily", retry: "Retry stats",
     metrics: {
       redirects: "Redirects", inboxes: "Inboxes", inboxed_messages: "Inboxed",

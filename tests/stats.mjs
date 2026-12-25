@@ -12,8 +12,9 @@ test("every homepage chart shows the largest bucket and can inspect individual v
   try {
     const page = await browser.newPage();
     const rooms = ["active_rooms", "messages", "events"];
+    const outlines = ["active_outlines", "new_outlines", "outline_updates"];
     const services = ["redirects", "inboxes", "inboxed_messages", "aliases", "forwarded", "secrets", "favicons", "fonts", "shots"];
-    const metrics = [...rooms, ...services];
+    const metrics = [...rooms, ...outlines, ...services];
     const count = (metric, i, n) => {
       if (metric === "shots") return 0;
       if (i === 1) return (metrics.indexOf(metric) + 1) * n;
@@ -27,15 +28,28 @@ test("every homepage chart shows the largest bucket and can inspect individual v
       if (roomRequests === 1) return route.fulfill({ status: 503 });
       return route.fulfill({ json: { hours: series(rooms, 48), days: series(rooms, 30) } });
     });
-    await page.route("**/stats", route => route.fulfill({
-      json: { hourly: series(services, 48), daily: series(services, 30) },
-    }));
+    let outlineRequests = 0;
+    await page.route("**/outline/activity", route => {
+      outlineRequests++;
+      if (outlineRequests === 1) return route.fulfill({ status: 503 });
+      return route.fulfill({ json: { hours: series(outlines, 48), days: series(outlines, 30) } });
+    });
+    let serviceRequests = 0;
+    await page.route("**/stats", route => {
+      serviceRequests++;
+      return route.fulfill({ json: { hourly: series(services, 48), daily: series(services, 30) } });
+    });
     await page.goto(url.href);
     await page.locator("#stats summary").click();
     await page.locator("#h-redirects[tabindex]").waitFor();
+    const retryOutlines = page.getByRole("button", { name: "Retry outline stats" });
+    await retryOutlines.waitFor();
     await page.getByRole("button", { name: "Retry room stats" }).click();
     await page.locator("#h-active_rooms[tabindex]").waitFor();
-    assert.equal(await page.locator(".charts canvas").count(), 24);
+    assert.equal(outlineRequests, 1);
+    await retryOutlines.click();
+    await page.locator("#h-active_outlines[tabindex]").waitFor();
+    assert.equal(await page.locator(".charts canvas").count(), 30);
     for (const metric of metrics) {
       for (const [prefix, n] of [["h", 48], ["d", 30]]) {
         const chart = page.locator("#" + prefix + "-" + metric);
@@ -53,6 +67,8 @@ test("every homepage chart shows the largest bucket and can inspect individual v
     await page.locator("#stats summary").hover();
     assert.ok((await events.getAttribute("aria-label")).endsWith(", peak 90"));
     assert.equal(roomRequests, 2);
+    assert.equal(outlineRequests, 2);
+    assert.equal(serviceRequests, 1);
   } finally {
     await browser.close();
   }

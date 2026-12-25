@@ -26,6 +26,66 @@ fit within 64 KiB. GET and claim responses return only as many items as fit
 within 1 MiB. If an inbox is full, new captures are rejected and existing
 deliveries are not removed.
 
+## Outliner
+
+Open `/outline` or choose **New outline** to start with a blank title and no
+nodes. Enter a title and press Enter to write the first node. Each node renders
+GitHub-flavored Markdown, including tables, fenced code, links and task lists.
+Click a node to edit its source. Shift+Enter inserts a line break and Escape
+returns to the preview. Remote images appear as links so opening a shared
+outline won’t contact third parties.
+
+Enter splits a node. Tab and Shift+Tab indent and outdent. Drag a bullet to
+move the whole branch, or click it for the same controls on a touchscreen.
+Folding branches and searching are local to the tab. **More options** includes
+a Markdown download of the whole outline, including folded branches.
+
+**Share** offers a read-only link and an edit link. Keep the edit link to
+return later. There is no account or key recovery. Both links grant access to
+the full Loro snapshot, including edit history. A read-only viewer can follow
+live changes and copy the read-only link. Only editors can sign changes.
+
+The fragment after `#edit=` contains two independent random 32-byte values,
+an Ed25519 signing seed and a secretbox key, encoded together as unpadded
+base64url. The `#view=` fragment replaces the signing seed with its public key.
+The public key identifies the same document from either link. The signing seed
+and encryption key stay in the browser.
+
+Loro tracks the ordered tree, a text container for each node and one for the
+title. The browser encrypts snapshots with TweetNaCl secretbox and signs the
+document ID, previous version and ciphertext. The gateway verifies writes and
+uses the existing Flower record and watch APIs. A version conflict causes the
+client to import the newer snapshot and retry with the merged document.
+The limit is 1 MiB per base64url-encoded encrypted snapshot, including history.
+Unsaved edits retry after disconnects. The tab keeps an encrypted pending
+snapshot in session storage when available. Wait for **Saved** before closing.
+
+The public `GET /outline/activity` feeds the homepage Stats charts with 48
+hourly and 30 daily UTC buckets. Flower counts each outline once per hour and
+day in which it was created or updated. New outlines count initial saves,
+including empty outlines. Updates count subsequent successful saves, which
+can include several edits. Reads and rejected writes don’t increment counters.
+The per-outline record of the last active hour expires at the next UTC day
+boundary. Select **End-to-end encrypted** in the editor for privacy details.
+Deploy the updated Flower storage module before the gateway so that the
+`outline_save` mutation and `outline_activity` query are available.
+
+The browser assets are served locally. `docs/outline/loro-1.21.3` contains the
+license and `web/loro_wasm_bg.wasm` from `loro-crdt@1.21.3`, plus its web entry
+point bundled with `esbuild@0.28.2`. To reproduce the JS with both installed,
+run `esbuild node_modules/loro-crdt/web/index.js --bundle --format=esm --minify
+--outfile=docs/outline/loro-1.21.3/loro.js`. Change the versioned directory and
+URLs when updating these cached files. The Inter font is
+`files/inter-latin-wght-normal.woff2` from `@fontsource-variable/inter@6.0.0`.
+Markdown uses the same marked and DOMPurify bundle as Rooms.
+
+With a local gateway and Flower running, set `OUTLINE_TEST_URL` to
+`http://127.0.0.1:3000/outline` and run `node --test tests/outline.mjs` with
+Playwright Core and Chromium installed. `PLAYWRIGHT_CORE` and
+`CHROMIUM_EXECUTABLE` can override their paths. Set `FLOWER_TEST_ENDPOINT` and
+`FLOWER_TEST_DATABASE` to a configured test database for the storage tests in
+`cargo test --locked`.
+
 ## Rooms
 
 Open `/rooms` to create a room. Share its invite with the browser share sheet,

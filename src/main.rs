@@ -47,6 +47,7 @@ use tracing::{error, info};
 use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
+mod outline;
 mod room;
 
 const ACK_ID_LIMIT: usize = 1000;
@@ -489,6 +490,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let app = Router::new()
+        .merge(outline::routes(db.clone()))
         .merge(room::routes(db.clone()))
         .route("/", get(root))
         .route("/http", get(http_docs))
@@ -1590,17 +1592,17 @@ async fn return_lease(
     Err(storage::contention().into())
 }
 
-async fn wait_for_change(db: &Store, key: &str, version: Option<String>, deadline: Instant) -> AppResult<()> {
+async fn wait_for_change(db: &Store, key: &str, version: Option<String>, deadline: Instant) -> AppResult<bool> {
     let Ok(watch) = tokio::time::timeout_at(deadline, db.watch_version(key)).await else {
-        return Ok(());
+        return Ok(false);
     };
     let mut watch = watch?;
     while let Ok(Some(update)) = tokio::time::timeout_at(deadline, watch.next()).await {
         if update?.value != version {
-            return Ok(());
+            return Ok(true);
         }
     }
-    Ok(())
+    Ok(false)
 }
 
 fn docs_html_response() -> Response {

@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="Write a shared, encrypted Markdown outline with separate links for reading and editing." />
+    <title>Outliner · cc.me</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/outline/outline.css" />
+    <script defer src="/tweetnacl.js"></script>
+    <script type="module" src="/outline/app.js"></script>
+  </head>
+  <body>
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+      <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M6.5 18.5a5 5 0 0 1-1.6-9.7 7 7 0 0 1 13.6.1 4.9 4.9 0 0 1-.7 9.6ZM9 12.5l2 2 4-4"/></symbol>
+      <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M5 11H4a1 1 0 0 0-1 1v7a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a1 1 0 0 0-1-1h-1"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><path d="M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Zm5-3v-.5A2 2 0 0 0 13 2.5H5A2.5 2.5 0 0 0 2.5 5v8a2 2 0 0 0 2 2H5"/></symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Zm7 0a3 3 0 1 0 6 0 3 3 0 1 0-6 0"/></symbol>
+      <symbol id="i-pencil" viewBox="0 0 24 24"><path d="m3 21 5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L4 16ZM15 5l4 4"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><path d="M7 10h10q2 0 2 2v7q0 2-2 2H7q-2 0-2-2v-7q0-2 2-2ZM8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></symbol>
+      <symbol id="i-undo" viewBox="0 0 24 24"><path d="M4 8h10a6 6 0 0 1 0 12M9 3 4 8l5 5"/></symbol>
+      <symbol id="i-indent" viewBox="0 0 24 24"><path d="M3 4h18M3 20h18M12 10h9m-9 4h9M4 9l3 3-3 3"/></symbol>
+      <symbol id="i-outdent" viewBox="0 0 24 24"><path d="M3 4h18M3 20h18M12 10h9m-9 4h9M7 9l-3 3 3 3"/></symbol>
+      <symbol id="i-bold" viewBox="0 0 24 24"><path d="M7 12V4h6a4 4 0 0 1 0 8Zm0 0v8h7a4 4 0 0 0 0-8Z" stroke-width="2.7"/></symbol>
+      <symbol id="i-italic" viewBox="0 0 24 24"><path d="M11 4h8M5 20h8M15 4 9 20" stroke-width="2.2"/></symbol>
+      <symbol id="i-strike" viewBox="0 0 24 24"><path d="M17 7c-.8-5.3-10.5-5-10.5.2 0 2.6 2 3.7 5.5 4.8 3.6 1.1 5.5 1.9 5.5 4.4 0 5.3-10 5.8-11.5.1M3 12h18"/></symbol>
+      <symbol id="i-code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="m9 15 6-6m-5-2 2-2a5 5 0 1 1 7 7l-2 2m-3 3-2 2a5 5 0 1 1-7-7l2-2"/></symbol>
+      <symbol id="i-task" viewBox="0 0 24 24"><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9m-6 7 3 3L21 5"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><path d="M3.5 10.5a7 7 0 1 0 14 0 7 7 0 1 0-14 0ZM16 16l5 5"/></symbol>
+      <symbol id="i-fold" viewBox="0 0 24 24"><path d="m7 3 5 5 5-5M4 12h16M7 21l5-5 5 5"/></symbol>
+      <symbol id="i-unfold" viewBox="0 0 24 24"><path d="m7 8 5-5 5 5M4 12h16M7 16l5 5 5-5"/></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" stroke-width="2.4"/></symbol>
+      <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 21V3m-7 7 7-7 7 7"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7"/></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.1m6.9 0h.1m6.9 0h.1" stroke-width="3.5"/></symbol>
+      <symbol id="i-keyboard" viewBox="0 0 24 24"><path d="M3.5 5h17q2 0 2 2v10q0 2-2 2h-17q-2 0-2-2V7q0-2 2-2ZM5 9h.1M8.5 9h.1M12 9h.1M15.5 9h.1M19 9h.1M5 12h.1M8.5 12h.1M12 12h.1M15.5 12h.1M19 12h.1M8 15h8"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+    </svg>
+    <header>
+      <nav aria-label="Outliner">
+        <a class="brand" href="/">cc.me</a>
+        <span class="slash" aria-hidden="true">/</span>
+        <a class="app-name" href="/outline">
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <circle cx="3" cy="5" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="8" cy="19" r="2"/>
+            <path d="M3 9v8a2 2 0 0 0 2 2M3 12h2" fill="none" stroke="currentColor" stroke-width="1.6"/>
+            <rect x="7" y="3.5" width="16" height="3" rx="1.5"/><rect x="12" y="10.5" width="11" height="3" rx="1.5"/><rect x="12" y="17.5" width="8" height="3" rx="1.5"/>
+          </svg>Outliner</a>
+      </nav>
+      <span class="spacer"></span>
+      <span id="status" role="status" hidden><svg class="icon" aria-hidden="true"><use href="#i-cloud"/></svg><span></span></span>
+      <a class="button" id="new" href="/outline?new" aria-label="New outline"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>New outline</span></a>
+      <button class="button primary" id="share" aria-haspopup="dialog" disabled><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg><span>Share</span></button>
+    </header>
+    <main>
+      <div id="loading" role="status">Opening outline…</div>
+      <div id="error" hidden role="alert"><h1>Can’t open this outline</h1><p></p><button class="button" id="retry">Try again</button></div>
+      <section id="document" hidden aria-label="Outline">
+        <div class="heading">
+          <h1><textarea id="title" rows="1" placeholder="Untitled outline" aria-label="Outline title" dir="auto"></textarea></h1>
+          <div class="meta"><span id="mode"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg> Read only</span><span id="nodes"></span><span id="words"></span></div>
+        </div>
+        <div class="toolbar" role="group" aria-label="Outline tools">
+          <div id="editing">
+            <button data-action="undo" aria-label="Undo"><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button>
+            <button data-action="redo" aria-label="Redo"><svg class="icon flip" aria-hidden="true"><use href="#i-undo"/></svg></button>
+            <span class="divider"></span>
+            <button data-action="outdent" aria-label="Outdent"><svg class="icon" aria-hidden="true"><use href="#i-outdent"/></svg></button>
+            <button data-action="indent" aria-label="Indent"><svg class="icon" aria-hidden="true"><use href="#i-indent"/></svg></button>
+            <span class="divider"></span>
+            <button id="format-toggle" aria-label="Formatting" aria-controls="formats" aria-expanded="false">Aa</button>
+            <div id="formats">
+              <button data-action="bold" aria-label="Bold"><svg class="icon" aria-hidden="true"><use href="#i-bold"/></svg></button>
+              <button data-action="italic" aria-label="Italic"><svg class="icon" aria-hidden="true"><use href="#i-italic"/></svg></button>
+              <button data-action="strike" aria-label="Strikethrough"><svg class="icon" aria-hidden="true"><use href="#i-strike"/></svg></button>
+              <button data-action="code" aria-label="Inline code"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg></button>
+              <button data-action="link" aria-label="Insert link"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg></button>
+              <button data-action="task" aria-label="Task list"><svg class="icon" aria-hidden="true"><use href="#i-task"/></svg></button>
+            </div>
+          </div>
+          <span class="spacer"></span>
+          <button id="fold-all" aria-label="Collapse all"><svg class="icon" aria-hidden="true"><use href="#i-fold"/></svg></button>
+          <button id="find" aria-label="Search outline"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></button>
+          <button aria-label="More options" popovertarget="options"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button>
+        </div>
+        <div class="menu" id="options" popover>
+          <button id="download-md"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> Download Markdown</button>
+          <button class="help"><svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg> Keyboard shortcuts</button>
+        </div>
+        <div id="search-bar" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+          <input type="search" id="query" placeholder="Search this outline" aria-label="Search this outline"/>
+          <span id="matches" role="status"></span>
+          <button id="prev" aria-label="Previous result"><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg></button>
+          <button id="next" aria-label="Next result"><svg class="icon rotate" aria-hidden="true"><use href="#i-up"/></svg></button>
+          <button id="dismiss" aria-label="Close search"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+        </div>
+        <p id="notice" role="alert"></p>
+        <ul id="tree" aria-label="Outline nodes"></ul>
+        <button id="add" aria-label="Add node">
+          <span class="first">Write your first node in Markdown…</span>
+          <span class="another"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> Add node</span>
+        </button>
+        <p id="empty">This outline is empty.</p>
+        <footer>
+          <button id="privacy" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg> End-to-end encrypted</button>
+          <button class="help" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg> Keyboard shortcuts</button>
+        </footer>
+      </section>
+    </main>
+    <template id="row">
+      <li class="branch">
+        <div class="row">
+          <button class="toggle" aria-label="Collapse"><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></button>
+          <button class="bullet" aria-label="Node actions" popovertarget="actions" draggable="true"></button>
+          <div class="content" dir="auto"></div>
+          <button class="count"></button>
+          <button class="row-add" aria-label="Add sibling"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+        </div>
+        <ul></ul>
+      </li>
+    </template>
+    <div class="menu" id="actions" popover>
+      <button data-action="child"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> Add child</button>
+      <button data-action="indent"><svg class="icon" aria-hidden="true"><use href="#i-indent"/></svg> Indent</button>
+      <button data-action="outdent"><svg class="icon" aria-hidden="true"><use href="#i-outdent"/></svg> Outdent</button>
+      <button data-action="up"><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg> Move up</button>
+      <button data-action="down"><svg class="icon rotate" aria-hidden="true"><use href="#i-up"/></svg> Move down</button>
+      <button data-action="delete"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg> Delete branch</button>
+    </div>
+    <dialog id="privacy-details" aria-labelledby="privacy-title">
+      <button class="close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      <h2 id="privacy-title">Outline privacy</h2>
+      <p>Your browser encrypts the title, nodes and edit history before saving. Anyone with either link can decrypt them, including earlier versions of deleted text.</p>
+      <p>The decryption key after <code>#</code> stays in your browser. The edit link also lets you sign changes. Keep it private unless you want someone else to edit.</p>
+      <p>cc.me sees a public document ID, encrypted data size and request times. The homepage shows only aggregate counts of active outlines, new outlines and updates.</p>
+    </dialog>
+    <dialog id="sharing" aria-labelledby="share-title">
+      <button class="close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      <h2 id="share-title">Share outline</h2>
+      <p>Anyone with a link can read the outline and its edit history.</p>
+      <div class="share-row">
+        <label for="view-link"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg> Read only</label>
+        <div><input id="view-link" readonly/><button class="button" aria-label="Copy read-only link"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+      </div>
+      <div class="share-row" id="writer">
+        <label for="edit-link"><svg class="icon" aria-hidden="true"><use href="#i-pencil"/></svg> Read and write</label>
+        <div><input id="edit-link" readonly/><button class="button" aria-label="Copy edit link"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+      </div>
+      <p id="reminder">Save the edit link somewhere safe. You’ll need it to make changes later.</p>
+      <p class="feedback" role="status"></p>
+    </dialog>
+    <dialog id="shortcuts" aria-labelledby="shortcuts-title">
+      <button class="close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+      <dl>
+        <dt>New node</dt><dd><kbd>Enter</kbd></dd>
+        <dt>New line in node</dt><dd><kbd>Shift</kbd> <kbd>Enter</kbd></dd>
+        <dt>Indent</dt><dd><kbd>Tab</kbd></dd>
+        <dt>Outdent</dt><dd><kbd>Shift</kbd> <kbd>Tab</kbd></dd>
+        <dt>Move branch</dt><dd><kbd>Alt</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dd>
+        <dt>Fold or unfold</dt><dd><kbd>Alt</kbd> <kbd>←</kbd> <kbd>→</kbd></dd>
+        <dt>Finish editing</dt><dd><kbd>Esc</kbd></dd>
+        <dt>Bold, italic, link</dt><dd><kbd>Ctrl</kbd> <kbd>B</kbd> <kbd>I</kbd> <kbd>K</kbd></dd>
+        <dt>Undo or redo</dt><dd><kbd>Ctrl</kbd> <kbd>Z</kbd> <kbd>Y</kbd></dd>
+        <dt>Search</dt><dd><kbd>Ctrl</kbd> <kbd>F</kbd></dd>
+      </dl>
+      <p>On a Mac, use ⌘ for Ctrl and Option for Alt.</p>
+    </dialog>
+  </body>
+</html>

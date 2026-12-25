@@ -252,6 +252,120 @@ mod storage {
         (milliseconds as u64 / DAY_MS) as u32
     }
 
+    #[derive(Default, FlowerType)]
+    pub struct OutlineCounts {
+        pub start_unix: u64,
+        pub active_outlines: u64,
+        pub new_outlines: u64,
+        pub outline_updates: u64,
+    }
+
+    #[derive(FlowerType)]
+    pub struct OutlineWindow {
+        pub hours: Vec<OutlineCounts>,
+        pub days: Vec<OutlineCounts>,
+    }
+
+    // Two bounded rings keyed by the bucket duration and slot.
+    #[collection(name = "outline_counts", key = (u64, u32), value = OutlineCounts)]
+    pub struct OutlineBuckets;
+
+    #[collection(name = "outline_last_hour", key = String, value = u32)]
+    pub struct OutlineLastHour;
+
+    fn outline_bucket(
+        ctx: &mut impl ReadCtx,
+        duration: u64,
+        number: u32,
+        slots: u32,
+    ) -> Result<OutlineCounts> {
+        let start_unix = u64::from(number) * duration / 1000;
+        Ok(OutlineBuckets::get(ctx, &(duration, number % slots))?
+            .filter(|row| row.start_unix == start_unix)
+            .unwrap_or(OutlineCounts {
+                start_unix,
+                ..Default::default()
+            }))
+    }
+
+    #[query(http)]
+    pub fn outline_activity(ctx: &mut QueryCtx<'_, '_>) -> Result<OutlineWindow> {
+        let now = ctx.clock()? as u64;
+        let mut series = |duration, slots| {
+            let current = (now / duration) as u32;
+            (current.saturating_sub(slots - 1)..=current)
+                .map(|number| outline_bucket(ctx, duration, number, slots))
+                .collect::<Result<Vec<_>>>()
+        };
+        Ok(OutlineWindow {
+            hours: series(HOUR_MS, ACTIVITY_HOURS)?,
+            days: series(DAY_MS, ACTIVITY_DAYS)?,
+        })
+    }
+
+    // The gateway verifies the editor signature. Only a successful compare-and-swap
+    // counts, so conflicts, failed writes and all reads leave the totals alone.
+    #[mutation(http)]
+    pub fn outline_save(
+        ctx: &mut MutationCtx<'_, '_>,
+        id: String,
+        expected: Option<String>,
+        version: String,
+        data: String,
+    ) -> Result<bool> {
+        let key = format!("outline:{id}");
+        if Records::get(ctx, &key)?.map(|record| record.version) != expected {
+            return Ok(false);
+        }
+        Records::set(
+            ctx,
+            &key,
+            &Record {
+                version,
+                data: Value::String(data),
+                expires: None,
+            },
+        )?;
+
+        let now = ctx.clock()?;
+        let day = utc_day(now);
+        let hour = (now as u64 / HOUR_MS) as u32;
+        let last = OutlineLastHour::get(ctx, &id)?;
+        let new_hour = last != Some(hour);
+        let new_day = last.map(|h| h / 24) != Some(day);
+        for (duration, number, slots, unique) in [
+            (HOUR_MS, hour, ACTIVITY_HOURS, new_hour),
+            (DAY_MS, day, ACTIVITY_DAYS, new_day),
+        ] {
+            let mut row = outline_bucket(ctx, duration, number, slots)?;
+            row.active_outlines += u64::from(unique);
+            row.new_outlines += u64::from(expected.is_none());
+            row.outline_updates += u64::from(expected.is_some());
+            OutlineBuckets::set(ctx, &(duration, number % slots), &row)?;
+        }
+        if new_hour {
+            OutlineLastHour::set(ctx, &id, &hour)?;
+        }
+        if new_day {
+            Timers::at(
+                ctx,
+                &format!("outline-activity-{id}"),
+                (u64::from(day) + 1) * DAY_MS,
+                &FORGET_OUTLINE_ACTIVITY,
+                &ForgetOutlineActivityArgs { id, day },
+            )?;
+        }
+        Ok(true)
+    }
+
+    #[mutation]
+    fn forget_outline_activity(ctx: &mut MutationCtx<'_, '_>, id: String, day: u32) -> Result<()> {
+        if OutlineLastHour::get(ctx, &id)?.is_some_and(|hour| hour / 24 == day) {
+            OutlineLastHour::delete(ctx, &id)?;
+        }
+        Ok(())
+    }
+
     #[query(http)]
     pub fn room_activity(ctx: &mut QueryCtx<'_, '_>) -> Result<ActivityWindow> {
         let now = ctx.clock()?;
