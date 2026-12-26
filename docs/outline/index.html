@@ -22,6 +22,7 @@
       <symbol id="i-copy" viewBox="0 0 24 24"><path d="M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Zm5-3v-.5A2 2 0 0 0 13 2.5H5A2.5 2.5 0 0 0 2.5 5v8a2 2 0 0 0 2 2H5"/></symbol>
       <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Zm7 0a3 3 0 1 0 6 0 3 3 0 1 0-6 0"/></symbol>
       <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/></symbol>
+      <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20a7 6 0 0 1 14 0m-1-15.5a3.5 3.5 0 0 1 0 7m3 3a6 6 0 0 1 4 5.5"/></symbol>
       <symbol id="i-pencil" viewBox="0 0 24 24"><path d="m3 21 5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L4 16ZM15 5l4 4"/></symbol>
       <symbol id="i-lock" viewBox="0 0 24 24"><path d="M7 10h10q2 0 2 2v7q0 2-2 2H7q-2 0-2-2v-7q0-2 2-2ZM8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></symbol>
       <symbol id="i-undo" viewBox="0 0 24 24"><path d="M4 8h10a6 6 0 0 1 0 12M9 3 4 8l5 5"/></symbol>
@@ -67,16 +68,19 @@
         <div class="heading">
           <h1><textarea id="title" rows="1" placeholder="Untitled outline" aria-label="Outline title" dir="auto"></textarea></h1>
           <div class="meta">
-            <span id="mode"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg> Read only</span>
-            <span id="nodes"></span><span id="words"></span>
-            <span id="connection" role="status">Connecting…</span>
-            <button id="account" aria-haspopup="dialog" aria-controls="profile">
-              <svg class="icon" aria-hidden="true"><use href="#i-person"/></svg><bdi>Sign in</bdi>
-            </button>
-          </div>
-          <div class="people">
-            <button id="participants" aria-haspopup="dialog" aria-controls="roster">Participants</button>
-            <div id="contributors" role="group" aria-label="Contributors"></div>
+            <div class="details">
+              <span id="mode"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg> Read only</span>
+              <span id="nodes"></span><span id="words"></span>
+              <span id="connection" role="status">Connecting…</span>
+            </div>
+            <div class="people">
+              <button id="participants" aria-haspopup="dialog" aria-controls="roster">
+                <svg class="icon" aria-hidden="true"><use href="#i-people"/></svg><span>Participants</span>
+              </button>
+              <button id="account" aria-haspopup="dialog" aria-controls="profile">
+                <svg class="icon" aria-hidden="true"><use href="#i-person"/></svg><bdi>Sign in</bdi>
+              </button>
+            </div>
           </div>
         </div>
         <div class="toolbar" role="group" aria-label="Outline tools">
@@ -187,7 +191,7 @@
       <button class="close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
       <h2 id="roster-title">Participants</h2>
       <p>Colors follow each person’s first edit. Names can repeat, so compare IDs to tell people apart.</p>
-      <ul></ul>
+      <ul id="contributors"></ul>
       <p>Read-only viewers stay anonymous. Text without a verified author has no color.</p>
     </dialog>
     <dialog id="profile" aria-labelledby="profile-title">

@@ -52,7 +52,7 @@ export class Contributors extends Identity {
   participants() {
     const live = new Map(this.peers.map(p => [p.id, p.name]));
     if (this.sync.editable) live.set(this.id, this.account?.name);
-    const entries = [], details = [];
+    const details = [];
     for (const id of new Set([...this.people.keys(), ...live.keys()])) {
       const person = this.people.get(id);
       const entry = document.createElement("span");
@@ -65,13 +65,12 @@ export class Contributors extends Identity {
       const status = !this.connections ? "Unknown" : online ? "Online" : "Offline";
       entry.title = label + " · " + short(id) + " · " + status;
       entry.classList.toggle("online", !!online);
-      entries.push(entry);
       const item = document.createElement("li");
       const type = document.createElement("small");
       type.textContent = (id.length === 43 ? "Guest" : "Passkey") + " · " + status;
       const identity = document.createElement("code");
       identity.textContent = id;
-      item.append(entry.cloneNode(true), type, identity);
+      item.append(entry, type, identity);
       details.push(item);
     }
     const readers = Math.max(0, this.connections - this.peers.length - Number(this.sync.editable));
@@ -80,9 +79,11 @@ export class Contributors extends Identity {
       viewers.textContent = readers + (readers === 1 ? " viewer" : " viewers") + (this.sync.editable ? "" : " (including you)");
       details.push(viewers);
     }
-    $("#participants").textContent = this.connections ? "Participants · " + (live.size + readers) : "Participants";
-    $("#roster ul").replaceChildren(...details);
-    $("#contributors").replaceChildren(...entries);
+    const count = live.size + readers;
+    $("#participants span").textContent = this.connections
+      ? count + (count === 1 ? " participant" : " participants") : "Participants";
+    $("#participants").title = this.connections ? "Show participants · " + count + " online" : "Show participants";
+    $("#contributors").replaceChildren(...details);
   }
 
   // Keep the true caret when inserting a repeated character, e.g. before "aaa".

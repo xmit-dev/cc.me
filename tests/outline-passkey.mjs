@@ -78,6 +78,11 @@ test("a passkey unifies earlier contributions across browsers and sign-out start
   await checkName(first, "Ada", registered.id);
   await profile(first, "#rename", "Ada Lovelace");
   await checkName(first, "Ada Lovelace", registered.id);
+  await first.locator("#participants").filter({ hasText: "1 participant" }).waitFor();
+  assert.equal((await first.innerText(".heading")).match(/Ada Lovelace/g)?.length, 1);
+  await first.click("#participants");
+  await first.locator("#roster .participant").filter({ hasText: "Ada Lovelace (you)" }).waitFor();
+  await first.keyboard.press("Escape");
 
   const { page: second } = await open(first.url(), credentials[0]);
   assert.equal(await second.innerText("#account"), "Sign in");
