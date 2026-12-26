@@ -81,6 +81,16 @@ test("a passkey unifies earlier contributions across browsers and sign-out start
 
   const { page: second } = await open(first.url(), credentials[0]);
   assert.equal(await second.innerText("#account"), "Sign in");
+  await first.focus("#title");
+  const cursor = second.locator('h1 .remote-cursor[data-label="Ada Lovelace"]');
+  await cursor.waitFor();
+  assert.equal(await cursor.evaluate(el => {
+    // A stationary cursor should still show the name after any animations finish.
+    for (const animation of el.getAnimations({ subtree: true })) animation.finish();
+    return getComputedStyle(el, "::after").opacity;
+  }), "1");
+  await first.locator("#title").blur();
+  await cursor.waitFor({ state: "detached" });
   await contribute(second, "Second browser");
   const [previous, guest] = await authors(second);
   assert.deepEqual(previous, registered);

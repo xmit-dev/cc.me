@@ -391,10 +391,8 @@ mark[data-author] { color: inherit; background: light-dark(hsl(var(--hue) 85% 50
   content: attr(data-label); position: absolute; bottom: 100%; left: -3px;
   border-radius: 4px 4px 4px 0; padding: 1px 5px; max-width: 118px; white-space: nowrap;
   text-overflow: ellipsis; overflow: hidden; color: var(--ink); background: var(--bg); border: 1px solid var(--author);
-  animation: show-cursor 2s forwards;
 }
 .remote-cursor.end::after { left: auto; right: -3px; border-radius: 4px 4px 0 4px; }
-@keyframes show-cursor { 0%, 75% { opacity: 1; } 100% { opacity: 0; } }
 @media (max-width: 590px) {
   .row .mirror { font-size: 16px; padding-inline: 4px; }
   #contributors { font-size: 12px; }
