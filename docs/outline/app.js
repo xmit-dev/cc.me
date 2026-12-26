@@ -129,6 +129,14 @@ function resizeFields() {
 window.addEventListener("resize", resizeFields);
 document.fonts.ready.then(resizeFields);
 
+// Keep keyboard navigation and search results below the pinned controls,
+// including when the title wraps or the search bar opens.
+const head = $(".outline-head");
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty("--head-height", head.offsetHeight + "px");
+}).observe(head);
+title.onscroll = () => { title.previousElementSibling.scrollTop = title.scrollTop; };
+
 function node(id) { return tree.getNodeByID(id); }
 function text(id) { return node(id).data.get("text"); }
 

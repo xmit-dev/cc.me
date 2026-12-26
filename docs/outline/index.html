@@ -65,67 +65,69 @@
       <div id="loading" role="status">Opening outline…</div>
       <div id="error" hidden role="alert"><h1>Can’t open this outline</h1><p></p><button class="button" id="retry">Try again</button></div>
       <section id="document" hidden aria-label="Outline">
-        <div class="heading">
-          <h1><textarea id="title" rows="1" placeholder="Untitled outline" aria-label="Outline title" dir="auto"></textarea></h1>
-          <div class="meta">
-            <div class="details">
-              <span id="mode"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg> Read only</span>
-              <span id="nodes"></span><span id="words"></span>
-              <span id="connection" role="status">Connecting…</span>
-            </div>
-            <div class="people">
-              <button id="participants" aria-haspopup="dialog" aria-controls="roster">
-                <svg class="icon" aria-hidden="true"><use href="#i-people"/></svg><span>Participants</span>
-              </button>
-              <button id="account" aria-haspopup="dialog" aria-controls="profile">
-                <svg class="icon" aria-hidden="true"><use href="#i-person"/></svg><bdi>Sign in</bdi>
-              </button>
-            </div>
-          </div>
-        </div>
-        <div class="toolbar" role="group" aria-label="Outline tools">
-          <div id="selection" hidden>
-            <span id="selected-count" role="status"></span>
-            <button id="copy-nodes"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button>
-            <button id="cut-nodes" aria-label="Cut selected nodes"><svg class="icon" aria-hidden="true"><use href="#i-cut"/></svg></button>
-            <button id="delete-nodes" aria-label="Delete selected nodes"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
-            <button id="clear-selection" aria-label="Clear selection"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
-          </div>
-          <div id="editing">
-            <button data-action="undo" aria-label="Undo"><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button>
-            <button data-action="redo" aria-label="Redo"><svg class="icon flip" aria-hidden="true"><use href="#i-undo"/></svg></button>
-            <span class="divider"></span>
-            <button data-action="outdent" aria-label="Outdent"><svg class="icon" aria-hidden="true"><use href="#i-outdent"/></svg></button>
-            <button data-action="indent" aria-label="Indent"><svg class="icon" aria-hidden="true"><use href="#i-indent"/></svg></button>
-            <span class="divider"></span>
-            <button id="format-toggle" aria-label="Formatting" aria-controls="formats" aria-expanded="false">Aa</button>
-            <div id="formats">
-              <button data-action="bold" aria-label="Bold"><svg class="icon" aria-hidden="true"><use href="#i-bold"/></svg></button>
-              <button data-action="italic" aria-label="Italic"><svg class="icon" aria-hidden="true"><use href="#i-italic"/></svg></button>
-              <button data-action="strike" aria-label="Strikethrough"><svg class="icon" aria-hidden="true"><use href="#i-strike"/></svg></button>
-              <button data-action="code" aria-label="Inline code"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg></button>
-              <button data-action="link" aria-label="Insert link"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg></button>
-              <button data-action="task" aria-label="Checkbox ([])"><svg class="icon" aria-hidden="true"><use href="#i-task"/></svg></button>
+        <div class="outline-head">
+          <div class="heading">
+            <h1><textarea id="title" rows="1" placeholder="Untitled outline" aria-label="Outline title" dir="auto"></textarea></h1>
+            <div class="meta">
+              <div class="details">
+                <span id="mode"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg> Read only</span>
+                <span id="nodes"></span><span id="words"></span>
+                <span id="connection" role="status">Connecting…</span>
+              </div>
+              <div class="people">
+                <button id="participants" aria-haspopup="dialog" aria-controls="roster">
+                  <svg class="icon" aria-hidden="true"><use href="#i-people"/></svg><span>Participants</span>
+                </button>
+                <button id="account" aria-haspopup="dialog" aria-controls="profile">
+                  <svg class="icon" aria-hidden="true"><use href="#i-person"/></svg><bdi>Sign in</bdi>
+                </button>
+              </div>
             </div>
           </div>
-          <span class="spacer"></span>
-          <button id="fold-all" aria-label="Collapse all"><svg class="icon" aria-hidden="true"><use href="#i-fold"/></svg></button>
-          <button id="find" aria-label="Search outline"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></button>
-          <button id="history-button" aria-label="Version history" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg></button>
-          <button aria-label="More options" popovertarget="options"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button>
-        </div>
-        <div class="menu" id="options" popover>
-          <button id="download-md"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> Download Markdown</button>
-          <button id="download-wiki"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> Download MediaWiki</button>
-          <button class="help"><svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg> Keyboard shortcuts</button>
-        </div>
-        <div id="search-bar" hidden>
-          <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
-          <input type="search" id="query" placeholder="Filter paths, @people or #tags" aria-label="Filter outline paths" autocomplete="off"/>
-          <span id="matches" role="status"></span>
-          <button id="prev" aria-label="Previous result"><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg></button>
-          <button id="next" aria-label="Next result"><svg class="icon rotate" aria-hidden="true"><use href="#i-up"/></svg></button>
-          <button id="dismiss" aria-label="Close search"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+          <div class="toolbar" role="group" aria-label="Outline tools">
+            <div id="selection" hidden>
+              <span id="selected-count" role="status"></span>
+              <button id="copy-nodes"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button>
+              <button id="cut-nodes" aria-label="Cut selected nodes"><svg class="icon" aria-hidden="true"><use href="#i-cut"/></svg></button>
+              <button id="delete-nodes" aria-label="Delete selected nodes"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
+              <button id="clear-selection" aria-label="Clear selection"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+            </div>
+            <div id="editing">
+              <button data-action="undo" aria-label="Undo"><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button>
+              <button data-action="redo" aria-label="Redo"><svg class="icon flip" aria-hidden="true"><use href="#i-undo"/></svg></button>
+              <span class="divider"></span>
+              <button data-action="outdent" aria-label="Outdent"><svg class="icon" aria-hidden="true"><use href="#i-outdent"/></svg></button>
+              <button data-action="indent" aria-label="Indent"><svg class="icon" aria-hidden="true"><use href="#i-indent"/></svg></button>
+              <span class="divider"></span>
+              <button id="format-toggle" aria-label="Formatting" aria-controls="formats" aria-expanded="false">Aa</button>
+              <div id="formats">
+                <button data-action="bold" aria-label="Bold"><svg class="icon" aria-hidden="true"><use href="#i-bold"/></svg></button>
+                <button data-action="italic" aria-label="Italic"><svg class="icon" aria-hidden="true"><use href="#i-italic"/></svg></button>
+                <button data-action="strike" aria-label="Strikethrough"><svg class="icon" aria-hidden="true"><use href="#i-strike"/></svg></button>
+                <button data-action="code" aria-label="Inline code"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg></button>
+                <button data-action="link" aria-label="Insert link"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg></button>
+                <button data-action="task" aria-label="Checkbox ([])"><svg class="icon" aria-hidden="true"><use href="#i-task"/></svg></button>
+              </div>
+            </div>
+            <span class="spacer"></span>
+            <button id="fold-all" aria-label="Collapse all"><svg class="icon" aria-hidden="true"><use href="#i-fold"/></svg></button>
+            <button id="find" aria-label="Search outline"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></button>
+            <button id="history-button" aria-label="Version history" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg></button>
+            <button aria-label="More options" popovertarget="options"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button>
+          </div>
+          <div class="menu" id="options" popover>
+            <button id="download-md"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> Download Markdown</button>
+            <button id="download-wiki"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> Download MediaWiki</button>
+            <button class="help"><svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg> Keyboard shortcuts</button>
+          </div>
+          <div id="search-bar" hidden>
+            <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+            <input type="search" id="query" placeholder="Filter paths, @people or #tags" aria-label="Filter outline paths" autocomplete="off"/>
+            <span id="matches" role="status"></span>
+            <button id="prev" aria-label="Previous result"><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg></button>
+            <button id="next" aria-label="Next result"><svg class="icon rotate" aria-hidden="true"><use href="#i-up"/></svg></button>
+            <button id="dismiss" aria-label="Close search"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+          </div>
         </div>
         <p id="notice" role="alert"></p>
         <ul id="tree" aria-label="Outline nodes"></ul>
@@ -253,6 +255,7 @@
         <dt>Checkbox at line start</dt><dd><kbd>[]</kbd> or <kbd>[x]</kbd></dd>
         <dt>Delete selection or empty node</dt><dd><kbd>Backspace</kbd> or <kbd>Del</kbd></dd>
         <dt>Finish editing</dt><dd><kbd>Esc</kbd></dd>
+        <dt>Move in preview</dt><dd><kbd>↑</kbd> or <kbd>↓</kbd></dd>
         <dt>Select a branch</dt><dd><kbd>Ctrl</kbd> click</dd>
         <dt>Select a range</dt><dd><kbd>Shift</kbd> click or <kbd>↑</kbd> <kbd>↓</kbd></dd>
         <dt>Select all in preview</dt><dd><kbd>Ctrl</kbd> <kbd>A</kbd></dd>

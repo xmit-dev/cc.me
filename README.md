@@ -32,7 +32,8 @@ Open `/outline` or choose **New outline** to start with a blank title and no
 nodes. Enter a title and press Enter to write the first node. Each node renders
 GitHub-flavored Markdown, including tables, fenced code, links and task lists.
 Click a node to edit its source. Shift+Enter inserts a line break and Escape
-returns to the preview. Images written as `![alt](url)` load automatically
+returns to the preview. Use ↑ and ↓ to move between visible nodes in preview
+and Enter to resume editing. Images written as `![alt](url)` load automatically
 in the preview and history. External hosts see the image request and viewer’s
 IP address. The browser sends no referrer.
 

@@ -122,15 +122,20 @@ export function setupSelection({ list, rows, visible, focusPreview, editable, re
       const order = visible();
       range(order, order[0], order.at(-1));
     } else {
-      if (!shiftKey || !["ArrowUp", "ArrowDown"].includes(key)) return false;
+      if (!["ArrowUp", "ArrowDown"].includes(key)) return false;
+      // Escape leaves focus on the preview. Keep ordinary arrows in the
+      // outline without taking them away from text fields or other controls.
+      if (!shiftKey && !target.matches(".content")) return false;
       // Preserve text selection until the caret reaches the edge of a node.
       const down = key === "ArrowDown";
       if (editing && (target.selectionStart !== target.selectionEnd ||
           target.selectionStart !== (down ? target.value.length : 0))) return false;
       const order = visible();
       const next = order[order.indexOf(id) + (down ? 1 : -1)] || id;
-      range(order, anchor || id, next);
-      rows.get(next).firstElementChild.scrollIntoView({ block: "nearest" });
+      if (shiftKey) range(order, anchor || id, next);
+      else if (ids.size) range(order, next, next);
+      else focusPreview(next);
+      if (next !== id) rows.get(next).firstElementChild.scrollIntoView({ block: "nearest" });
     }
     event.preventDefault();
     return true;

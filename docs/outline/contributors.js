@@ -80,9 +80,12 @@ export class Contributors extends Identity {
       details.push(viewers);
     }
     const count = live.size + readers;
-    $("#participants span").textContent = this.connections
+    const button = $("#participants");
+    const label = this.connections
       ? count + (count === 1 ? " participant" : " participants") : "Participants";
-    $("#participants").title = this.connections ? "Show participants · " + count + " online" : "Show participants";
+    button.querySelector("span").textContent = button.ariaLabel = label;
+    button.dataset.count = this.connections ? count : "";
+    button.title = this.connections ? "Show participants · " + count + " online" : "Show participants";
     $("#contributors").replaceChildren(...details);
   }
 

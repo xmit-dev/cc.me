@@ -259,6 +259,66 @@ test("copy separate branches in outline order and paste over a blank node in one
   assert.equal(await page.inputValue(editor), source);
 });
 
+test("Escape then arrows navigate visible previews below the sticky header and search bar", options, async t => {
+  const page = await (await fixture(t))(url, { viewport: { width: 960, height: 600 } });
+  const press = key => page.keyboard.press(key);
+  const focus = () => page.locator("#tree .content:focus").innerText();
+  await page.fill("#title", "Roadmap");
+  await press("Enter");
+  await page.locator(editor).evaluate(input => {
+    const clipboardData = new DataTransfer();
+    const items = Array.from({ length: 32 }, (_, i) => ({ meta: { text: "Task " + i }, children: [] }));
+    items[0].children.push({ meta: { text: "Hidden child" }, children: [] });
+    items[2].meta.text = "Note";
+    clipboardData.setData("application/x-cc-me-outline+json", JSON.stringify(items));
+    input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+  });
+  await page.click("#fold-all");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.locator(content).first().click();
+  await press("Escape");
+  await press("ArrowUp");
+  assert.equal(await focus(), "Task 0");
+  await press("ArrowDown");
+  assert.equal(await focus(), "Task 1");
+  assert.equal(await page.evaluate(() => scrollY), 0);
+  await press("Shift+ArrowDown");
+  assert.deepEqual(await page.locator(".selected .content").allInnerTexts(), ["Task 1", "Note"]);
+  await press("Escape");
+  await press("ArrowUp");
+  await press("Enter");
+  assert.equal(await page.inputValue(editor), "Task 1");
+  await press("Escape");
+  for (let i = 0; i < 13; i++) await press("ArrowDown");
+  assert.equal(await focus(), "Task 14");
+  assert.ok(await page.evaluate(() => scrollY > 0));
+  const visible = async bar => {
+    const rect = selector => page.locator(selector).boundingBox();
+    const nav = await rect("header"), title = await rect("#title"), tools = await rect(".toolbar");
+    const bottom = await rect(bar), row = await rect("#tree .content:focus");
+    assert.equal(nav.y, 0);
+    assert.ok(title.y >= nav.height && tools.y >= title.y + title.height);
+    assert.ok(row.y >= bottom.y + bottom.height - 1 && row.y + row.height <= page.viewportSize().height + 1);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  };
+  await visible(".toolbar");
+  await page.setViewportSize({ width: 360, height: 560 });
+  await page.fill("#title", "A long title that wraps all the way across several lines on a phone");
+  await page.click("#find");
+  await page.fill("#query", "Task");
+  await page.locator(content).first().click();
+  await press("Escape");
+  await press("ArrowDown");
+  await press("ArrowDown");
+  assert.equal(await focus(), "Task 3");
+  for (let i = 0; i < 32; i++) await press("ArrowDown");
+  assert.equal(await focus(), "Task 31");
+  await visible("#search-bar");
+  for (let i = 0; i < 12; i++) await press("ArrowUp");
+  assert.equal(await focus(), "Task 19");
+  await visible("#search-bar");
+});
+
 test("extend and clear a keyboard selection, and copy a range from a read-only outline", options, async t => {
   const open = await fixture(t);
   const page = await open(url);

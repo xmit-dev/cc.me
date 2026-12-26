@@ -75,6 +75,7 @@ export function setupPresence({ doc, access, contributors, rows, title, editor, 
     const rect = caretRect(root, offset);
     const origin = host.getBoundingClientRect();
     if (rect.left < origin.left || rect.left > origin.right) return element.remove();
+    if (headingCaret && (rect.bottom <= origin.top || rect.top >= origin.bottom)) return element.remove();
     element.className = "remote-cursor";
     element.ariaHidden = "true";
     element.dataset.label = person.label;
