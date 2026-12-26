@@ -11,7 +11,7 @@ import { RoomChat, roomSeed } from "./chat.js";
 import { RoomConnections, base64url } from "./rtc.js";
 
 const $ = id => document.getElementById(id);
-const smallScreen = matchMedia("(max-width: 760px)");
+const smallScreen = matchMedia("(max-width: 47.5em)");
 const nicknameList = new Intl.ListFormat("en", { type: "conjunction" });
 let unread = 0;
 let room;

@@ -26,7 +26,7 @@ function mediaPanes(id) {
   const screen = root.querySelector(".screen-pane");
   const people = root.querySelector(".people-pane");
   const divider = root.querySelector(".screen-divider");
-  const narrow = matchMedia("(max-width: 760px)");
+  const narrow = matchMedia("(max-width: 47.5em)");
   const split = splitter(divider, root, 65, () => "cc.me screen split " + id + (narrow.matches ? " stacked" : " wide"), size => {
     root.style.setProperty("--screen-track", size + "fr");
     root.style.setProperty("--people-track", (100 - size) + "fr");
@@ -147,7 +147,7 @@ function arrangeFeeds() {
     stage.style.gridTemplateRows = "repeat(" + Math.max(1, count - 1) + ", minmax(0, 1fr))";
     return;
   }
-  const gap = 3;
+  const gap = parseFloat(getComputedStyle(stage).columnGap);
   let columns = count, rows = 1, tileWidth = 0;
   if (height < 140 && width / count < 100) {
     tileWidth = Math.max(100, Math.floor(height * 16 / 9));

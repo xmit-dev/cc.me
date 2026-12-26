@@ -509,6 +509,35 @@ test("tap bullets to copy filtered branches and paste beside the selection", opt
   assert.equal(await page.locator("#tree > li").count(), 4);
 });
 
+test("larger text scales the header, editor and popovers together", options, async t => {
+  const page = await (await fixture(t))(url, { viewport: { width: 1200, height: 700 } });
+  await page.fill("#title", "Larger text");
+  await page.keyboard.press("Enter");
+  await page.fill(editor, "A line of text");
+  const sizes = () => page.evaluate(() =>
+    ["header", "#title", "#tree textarea", "#tree .mirror", "#find"].map(selector => {
+      const style = getComputedStyle(document.querySelector(selector));
+      return [parseFloat(style.fontSize), parseFloat(style.height), style.letterSpacing];
+    }));
+  await page.evaluate(() => document.fonts.ready);
+  const normal = await sizes();
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = "125%";
+    window.dispatchEvent(new Event("resize"));
+  });
+  const large = await sizes();
+  for (const [i, [font, height, spacing]] of large.entries()) {
+    assert.ok(font > normal[i][0] && height > normal[i][1]);
+    assert.equal(spacing, "normal");
+  }
+  assert.deepEqual(large[2], large[3]);
+  await page.click('[popovertarget="options"]');
+  await page.waitForFunction(() => {
+    const box = document.querySelector("#options").getBoundingClientRect();
+    return box.width && box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+  });
+});
+
 test("mobile formatting and sharing an initially empty document", options, async t => {
   const open = await fixture(t);
   const page = await open(url, { viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });

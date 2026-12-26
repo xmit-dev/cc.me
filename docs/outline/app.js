@@ -782,9 +782,14 @@ for (const menu of document.querySelectorAll(".menu")) {
     if (event.newState !== "open") return;
     const target = event.source || document.activeElement;
     const rect = target.getBoundingClientRect();
-    const height = menu.id === "actions" ? 282 : 132;
-    menu.style.left = Math.max(4, Math.min(rect.left, innerWidth - 238)) + "px";
-    menu.style.top = (rect.bottom + height < innerHeight ? rect.bottom : Math.max(4, rect.top - height)) + "px";
+    // Measure after the popover opens, when the user's font size and any
+    // wrapped labels are reflected in its dimensions.
+    requestAnimationFrame(() => {
+      if (!menu.matches(":popover-open")) return;
+      const { offsetHeight: height, offsetWidth: width } = menu;
+      menu.style.left = Math.max(4, Math.min(rect.left, innerWidth - width - 4)) + "px";
+      menu.style.top = (rect.bottom + height < innerHeight ? rect.bottom : Math.max(4, rect.top - height)) + "px";
+    });
     if (menu.id !== "actions") return;
     const li = target.closest(".branch");
     if (!li) return;
@@ -813,7 +818,8 @@ list.ondragstart = event => {
   drag = event.target.closest(".branch");
   event.dataTransfer.effectAllowed = "move";
   event.dataTransfer.setData("text/plain", drag.source);
-  event.dataTransfer.setDragImage(drag.firstElementChild, 34, 15);
+  const rect = drag.firstElementChild.getBoundingClientRect();
+  event.dataTransfer.setDragImage(drag.firstElementChild, event.clientX - rect.left, event.clientY - rect.top);
   drag.classList.add("dragging");
 };
 list.ondragover = event => {

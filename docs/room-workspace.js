@@ -88,11 +88,7 @@ function nicknameDivider() {
   const handle = $("nick-divider"), stream = handle.parentElement;
   const key = "cc.me nickname column width";
   const max = () => Math.max(32, stream.clientWidth - 170);
-  const width = () => {
-    const css = getComputedStyle(stream);
-    return Math.round(handle.offsetLeft - ["--line-inset", "--time-width", "--line-gap"]
-      .reduce((total, name) => total + parseFloat(css.getPropertyValue(name)), 0));
-  };
+  const width = () => stream.querySelector(".chat-line .nick")?.offsetWidth ?? 0;
   function measure() {
     if (!handle.getClientRects().length) return;
     handle.setAttribute("aria-valuemax", max());
@@ -142,7 +138,7 @@ export function workspacePanels(changed) {
   nicknameDivider();
   const layout = $("room-layout"), work = $("workspace");
   const paneDivider = $("pane-divider"), videoDivider = $("video-divider");
-  const wide = matchMedia("(min-width: 900px)");
+  const wide = matchMedia("(min-width: 56.25em)");
   const pane = splitter(paneDivider, work, 60, () => wide.matches ? "cc.me horizontal room split" : "cc.me vertical room split", size => {
     const collapsed = size === 0 ? "Text chat" : size === 100 ? "Files" : "";
     $("chat-panel").hidden = size === 0;

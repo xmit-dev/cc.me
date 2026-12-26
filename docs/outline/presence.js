@@ -80,7 +80,7 @@ export function setupPresence({ doc, access, contributors, rows, title, editor, 
     element.ariaHidden = "true";
     element.dataset.label = person.label;
     element.dataset.offset = offset;
-    element.classList.toggle("end", rect.left > innerWidth - 135);
+    element.classList.toggle("end", rect.left > innerWidth / 2);
     identify(element, person);
     element.style.left = rect.left - origin.left + "px";
     element.style.top = rect.top - origin.top + "px";
