@@ -1,3 +1,5 @@
+import { codeLineStarts } from "./markdown.js";
+
 const $ = selector => document.querySelector(selector);
 const lower = value => value.normalize().toLowerCase();
 const tag = /(?<![\p{L}\p{M}\p{N}_@#/.])[@#][\p{L}\p{N}_][\p{L}\p{M}\p{N}_-]*/gu;
@@ -195,7 +197,7 @@ function setupTags(query, editor, rows) {
     const caret = input.selectionStart;
     if (event.isComposing || caret !== input.selectionEnd) return;
     const prefix = input.value.slice(0, caret).match(/(?<![\p{L}\p{M}\p{N}_@#/.])[@#][\p{L}\p{M}\p{N}_-]*$/u);
-    if (!prefix) return;
+    if (!prefix || (input === editor && codeLineStarts(input.value, caret))) return;
     start = prefix.index;
     end = caret + input.value.slice(caret).match(/^[\p{L}\p{M}\p{N}_-]*/u)[0].length;
     const needle = lower(prefix[0]);

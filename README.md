@@ -39,7 +39,8 @@ IP address. The browser sends no referrer.
 
 Use a language after the opening fence (such as `js`, `python` or `rust`)
 to highlight code in previews and history. Unlabeled and unsupported code
-blocks stay plain.
+blocks stay plain. While editing a code block, Tab and Shift+Tab indent and
+outdent the current line or selected lines by two spaces.
 
 Type `[]` at the start of a line to insert `[ ] `, or type `[x] ` for a
 completed task. Click the checkbox in the preview to toggle it for everyone.

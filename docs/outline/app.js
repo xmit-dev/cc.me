@@ -1,5 +1,5 @@
 import init, { LoroDoc, LoroText, UndoManager } from "./loro-1.21.3/loro.js";
-import { expandTasks, isParagraph, outlineMarkdown, renderMarkdown, toggleTask } from "./markdown.js";
+import { codeLineStarts, expandTasks, isParagraph, outlineMarkdown, renderMarkdown, toggleTask } from "./markdown.js";
 import { showHistory } from "./history.js";
 import { filterSuffix, linkTags, setupSearch } from "./search.js";
 import { readNodes, setupSelection } from "./selection.js";
@@ -634,11 +634,37 @@ function eraseEmptyLine(id, key, value, caret) {
   return true;
 }
 
+function indentCode(outdent) {
+  const { value, selectionStart: start, selectionEnd: end, selectionDirection } = editor;
+  const positions = codeLineStarts(value, start, end);
+  if (!positions) return false;
+  const source = text(active);
+  let from = start, to = end;
+  // Work backwards to keep earlier offsets stable. Editing only whitespace
+  // preserves the code's authorship.
+  for (const pos of positions.reverse()) {
+    const remove = /^(?:\t| {0,2})/.exec(value.slice(pos, pos + 2))[0].length;
+    if (outdent && !remove) continue;
+    if (outdent) source.delete(pos, remove);
+    else source.insert(pos, "  ");
+    const shift = i => i < pos ? i : Math.max(pos, i + (outdent ? -remove : 2));
+    from = shift(from);
+    to = shift(to);
+  }
+  if (source.length !== value.length) {
+    editor.value = source.toString();
+    editor.setSelectionRange(from, to, selectionDirection);
+    save(null, outdent ? "Outdented code" : "Indented code");
+  }
+  return true;
+}
+
 function handleTab(event, id) {
   if ((event.key !== "Tab" && event.code !== "Tab") || event.metaKey || event.ctrlKey || event.altKey) return false;
   // Consume the navigation key before a DOM move can blur the textarea.
   event.preventDefault();
   if (event.isComposing) return true;
+  if (active && indentCode(event.shiftKey)) return true;
   if (!active) edit(id, editor.selectionStart, editor.selectionEnd, editor.selectionDirection);
   move(id, event.shiftKey ? "outdent" : "indent");
   return true;

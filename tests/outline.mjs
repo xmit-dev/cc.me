@@ -818,6 +818,80 @@ test("Tab and Shift+Tab keep the current line and caret across editing and previ
   }
 });
 
+test("Tab and Shift+Tab edit code lines without moving the node", options, async t => {
+  const page = await (await fixture(t))(url);
+  const press = key => page.keyboard.press(key);
+  const field = page.locator(editor + ":focus");
+  const state = () => field.evaluate(el => [el.value, el.selectionStart, el.selectionEnd, el.selectionDirection]);
+  await page.click("#add");
+  await page.fill(editor, "Parent");
+  await press("Enter");
+  const before = "Intro\n```js\n";
+  const after = "three\n```\nAfter";
+  const source = before + "one\n  two\n" + after;
+  await page.fill(editor, source);
+  await field.evaluate((el, i) => el.setSelectionRange(i, i), before.length + 1);
+  await press("Tab");
+  assert.deepEqual((await state()).slice(0, 3), [before + "  one\n  two\n" + after, before.length + 3, before.length + 3]);
+  await press("Shift+Tab");
+  await press("Shift+Tab");
+  assert.deepEqual((await state()).slice(0, 3), [source, before.length + 1, before.length + 1]);
+  assert.equal(await page.locator("#tree > li:not(.plain)").count(), 2);
+
+  // The selection stops at column zero, so the third line stays put.
+  const start = before.length + 2, end = source.indexOf("three");
+  await field.evaluate((el, [a, b]) => el.setSelectionRange(a, b, "backward"), [start, end]);
+  await press("Tab");
+  const indented = before + "  one\n    two\n" + after;
+  assert.deepEqual(await state(), [indented, start + 2, end + 4, "backward"]);
+  await press("Shift+Tab");
+  assert.deepEqual(await state(), [source, start, end, "backward"]);
+  await press("Control+z");
+  assert.equal(await field.inputValue(), indented);
+  await press("Escape");
+  assert.equal(await page.textContent("#tree pre code"), "  one\n    two\nthree\n");
+  await press("Tab");
+  assert.equal(await page.locator("#tree > li").count(), 1);
+  assert.equal(await field.inputValue(), indented);
+});
+
+test("code indentation works in unfinished fences and leaves surrounding Markdown alone", options, async t => {
+  const page = await (await fixture(t))(url);
+  const press = key => page.keyboard.press(key);
+  await page.click("#add");
+  await page.fill(editor, "Parent #project");
+  await press("Enter");
+  await page.fill(editor, "~~~~\n~~~\n#pr");
+  await press("Tab");
+  assert.equal(await page.inputValue(editor), "~~~~\n~~~\n  #pr");
+  await page.fill(editor, "~~~\n\tone\n two\n~~~\nAfter");
+  await page.locator(editor).evaluate(el => el.setSelectionRange(4, el.value.lastIndexOf("~~~")));
+  await press("Shift+Tab");
+  assert.equal(await page.inputValue(editor), "~~~\none\ntwo\n~~~\nAfter");
+  await press("Control+End");
+  await press("Tab");
+  assert.equal(await page.locator("#tree > li").count(), 1);
+  assert.equal(await page.inputValue(editor), "~~~\none\ntwo\n~~~\nAfter");
+});
+
+test("code indentation preserves Markdown prefixes and works on blank lines", options, async t => {
+  const page = await (await fixture(t))(url);
+  await page.click("#add");
+  for (const [prefix, line, suffix] of [
+    ["```\n", "", "\n```"],
+    ["    ", "example", ""],
+    ["> - ```\n>   ", "example", "\n>   ```"],
+    ["- ~~~\n\t", "example", "\n  ~~~"],
+  ]) {
+    await page.fill(editor, prefix + line + suffix);
+    await page.locator(editor).evaluate((el, i) => el.setSelectionRange(i, i), prefix.length);
+    await page.keyboard.press("Tab");
+    assert.equal(await page.inputValue(editor), prefix + "  " + line + suffix);
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await page.inputValue(editor), prefix + line + suffix);
+  }
+});
+
 test("level zero keeps the node, caret, author and paragraph breaks across views and history", options, async t => {
   const open = await fixture(t);
   const page = await open(url, { permissions: ["clipboard-read"] });

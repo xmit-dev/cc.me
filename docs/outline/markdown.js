@@ -3,6 +3,74 @@ import hljs from "./highlight-11.11.1/common.js";
 
 const startsLine = (source, offset) => offset === 0 || source[offset - 1] === "\n";
 
+// Marked removes list and quote prefixes but keeps the line breaks. Follow
+// the selected lines down to a single code block, excluding the fences.
+function codeLines(tokens, first, last) {
+  for (const token of tokens) {
+    const lines = token.raw.split("\n");
+    const breaks = lines.length - 1;
+    if (last <= breaks && token.type === "code") {
+      const selected = lines.slice(first, last + 1);
+      if (token.codeBlockStyle === "indented") {
+        if (last === breaks && !lines[last]) return;
+        return selected.map(line => line.replace(/^(?: {4}| {0,3}\t)/, ""));
+      }
+      if (!first) return;
+      const [, indent, fence] = /^( *)(`+|~+)/.exec(lines[0]);
+      const close = lines.at(-1) ? breaks : breaks - 1;
+      const marker = /^ {0,3}(`+|~+)[ \t]*$/.exec(lines[close])?.[1];
+      if (close > 0 && last >= close && marker?.startsWith(fence)) return;
+      return selected.map(line => line.startsWith(indent) ? line.slice(indent.length) : line);
+    }
+    if (last <= breaks && ["list", "list_item", "blockquote"].includes(token.type)) {
+      const selected = codeLines(token.items || token.tokens, first, last);
+      if (selected) return selected;
+    }
+    first -= breaks;
+    last -= breaks;
+    if (first < 0) return;
+  }
+}
+
+// Return the source offset after each line's Markdown prefix.
+export function codeLineStarts(source, start, end = start) {
+  // A selection ending at column zero stops on the preceding line.
+  const stop = Math.max(start, end - 1);
+  const first = source.slice(0, start).split("\n").length - 1;
+  const last = first + source.slice(start, stop).split("\n").length - 1;
+  let lines;
+  try {
+    lines = codeLines(marked.lexer(source), first, last);
+  } catch {
+    // Keep deeply nested Markdown editable even if the parser overflows.
+    return;
+  }
+  if (!lines) return;
+  let offset = source.slice(0, start).lastIndexOf("\n") + 1;
+  const positions = [];
+  for (const line of lines) {
+    const next = source.indexOf("\n", offset);
+    const raw = source.slice(offset, next < 0 ? source.length : next);
+    let prefix = raw.length - line.length;
+    if (!raw.endsWith(line)) {
+      // Marked can expand tabs in list and quote indentation. Keep a tab
+      // spanning the boundary with the Markdown prefix.
+      const text = line.trimStart();
+      if (!raw.endsWith(text)) return;
+      const columns = [0];
+      for (const c of raw.slice(0, raw.length - text.length)) {
+        const col = columns.at(-1);
+        columns.push(col + (c === "\t" ? 4 - col % 4 : 1));
+      }
+      const width = columns.at(-1) - (line.length - text.length);
+      prefix = columns.findIndex(col => col >= width);
+    }
+    positions.push(offset + prefix);
+    offset = next + 1;
+  }
+  return positions;
+}
+
 // Tag candidate markers with their source offsets. Marked strips indentation
 // and quote prefixes but preserves these tags on actual tasks, skipping code.
 function taskOffsets(source) {
