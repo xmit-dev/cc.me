@@ -213,6 +213,130 @@ test("move a branch by its bullet, delete it and restore its children", options,
   await saved(page);
 });
 
+test("copy separate branches in outline order and paste over a blank node in one undo step", options, async t => {
+  const page = await (await fixture(t))(url, { permissions: ["clipboard-read"] });
+  const press = key => page.keyboard.press(key);
+  const roots = page.locator("#tree > li > .row > .content");
+  // The list inside the first node and its child look identical in plain Markdown.
+  const source = "**Trip**\n- [ ] Hotel";
+  await page.click("#add");
+  await page.fill(editor, source);
+  await press("Enter");
+  await press("Tab");
+  await page.fill(editor, "[x] Flight");
+  await page.click("#add");
+  await page.fill(editor, "Skip");
+  await press("Enter");
+  await page.fill(editor, "Tickets");
+  await press("Escape");
+  await page.click("#fold-all");
+  const toggle = { modifiers: ["Control"] };
+  await roots.last().click(toggle);
+  await roots.nth(1).click(toggle);
+  await roots.nth(1).click(toggle);
+  await page.locator(".bullet").first().click(toggle);
+  assert.equal(await page.locator(".row.selected:visible").count(), 2);
+  assert.equal(await page.innerText("#selected-count"), "3 selected");
+  await press("Control+c");
+  assert.equal(await page.evaluate(async () => (await navigator.clipboard.readText()).trimEnd()),
+    "- **Trip**\n  - [ ] Hotel\n  - [x] Flight\n- Tickets");
+
+  await page.click("#add");
+  await press("Control+v");
+  await press("Escape");
+  assert.equal(await roots.count(), 5);
+  assert.equal(await page.locator(content).count(), 7);
+  await press("Control+z");
+  assert.equal(await roots.count(), 4);
+  assert.equal(await roots.last().innerText(), "");
+  await press("Control+y");
+  await saved(page);
+  await page.reload();
+  await roots.nth(4).waitFor();
+  assert.equal(await roots.last().innerText(), "Tickets");
+  assert.ok(await page.locator("#tree > li:nth-child(4) > ul input").isChecked());
+  await roots.nth(3).click();
+  assert.equal(await page.inputValue(editor), source);
+});
+
+test("extend and clear a keyboard selection, and copy a range from a read-only outline", options, async t => {
+  const open = await fixture(t);
+  const page = await open(url);
+  const press = key => page.keyboard.press(key);
+  await page.click("#add");
+  await page.fill(editor, "Here");
+  await press("Enter");
+  await page.fill(editor, "Parent");
+  await press("Enter");
+  await press("Tab");
+  await page.fill(editor, "Child");
+  await press("Escape");
+  const selected = page.locator(".row.selected .content");
+  await press("Shift+ArrowUp");
+  await press("Shift+ArrowUp");
+  assert.deepEqual(await selected.allInnerTexts(), ["Here", "Parent", "Child"]);
+  await press("Shift+ArrowDown");
+  assert.deepEqual(await selected.allInnerTexts(), ["Parent", "Child"]);
+  await press("Escape");
+  assert.equal(await selected.count(), 0);
+  await page.locator(content).first().click({ modifiers: ["Shift"] });
+  assert.deepEqual(await selected.allInnerTexts(), ["Here", "Parent"]);
+  await press("Control+a");
+  assert.equal(await selected.count(), 3);
+  await press("Escape");
+
+  await page.click("#add");
+  await page.fill(editor, "After");
+  const reader = await open((await links(page)).view);
+  await reader.locator(content).nth(1).click({ modifiers: ["Control"] });
+  await reader.locator(content).nth(2).click({ modifiers: ["Shift"] });
+  assert.equal(await reader.locator(".row.selected").count(), 2);
+  await reader.keyboard.press("Control+c");
+  await reader.keyboard.press("Control+v");
+  assert.equal(await reader.locator(content).count(), 4);
+  await page.bringToFront();
+  await page.locator(content).first().click();
+  await press("Control+v");
+  await press("Escape");
+  assert.deepEqual(await page.locator(content).allInnerTexts(), ["Here", "Parent", "Child", "Parent", "Child", "After"]);
+  assert.equal(await page.locator("#tree > li").count(), 4);
+
+  await page.locator(content).first().click();
+  await press("Control+a");
+  await press("Control+c");
+  await press("End");
+  await press("Control+v");
+  assert.equal(await page.inputValue(editor), "HereHere");
+});
+
+test("tap bullets to copy filtered branches and paste beside the selection", options, async t => {
+  const page = await (await fixture(t))(url, { viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
+  await page.tap("#add");
+  await page.fill(editor, "Packing");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.fill(editor, "Clothes");
+  await page.keyboard.press("Enter");
+  await page.fill(editor, "Tickets #train");
+  await page.tap("#add");
+  await page.fill(editor, "Route #train");
+  await page.tap("#find");
+  await page.fill("#query", "#train");
+  const bullets = page.locator(".bullet:visible");
+  await bullets.first().tap();
+  await page.tap("#select-branch");
+  await bullets.last().tap();
+  assert.equal(await page.innerText("#selected-count"), "3 selected");
+  await page.tap("#copy-nodes");
+  assert.equal(await page.innerText("#copy-nodes"), "Copied");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.keyboard.press("Control+v");
+  assert.ok(await page.isHidden("#query"));
+  assert.deepEqual(await page.locator(content).allInnerTexts(),
+    ["Packing", "Clothes", "Tickets #train", "Route #train", "Packing", "Tickets #train", "Route #train"]);
+  assert.equal(await page.locator("#tree > li").count(), 4);
+});
+
 test("mobile formatting and sharing an initially empty document", options, async t => {
   const open = await fixture(t);
   const page = await open(url, { viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });

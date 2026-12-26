@@ -32,6 +32,10 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             get(|| async { crate::script(include_str!("../../docs/outline/search.js")) }),
         )
         .route(
+            "/outline/selection.js",
+            get(|| async { crate::script(include_str!("../../docs/outline/selection.js")) }),
+        )
+        .route(
             "/outline/sync.js",
             get(|| async { crate::script(include_str!("../../docs/outline/sync.js")) }),
         )

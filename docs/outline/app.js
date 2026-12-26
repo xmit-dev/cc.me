@@ -1,7 +1,8 @@
 import init, { LoroDoc, LoroText, UndoManager } from "./loro-1.21.3/loro.js";
-import { expandTasks, renderMarkdown, taskMarkdown, toggleTask } from "./markdown.js";
+import { expandTasks, outlineMarkdown, renderMarkdown, toggleTask } from "./markdown.js";
 import { showHistory } from "./history.js";
 import { filterSuffix, linkTags, setupSearch } from "./search.js";
+import { readNodes, setupSelection } from "./selection.js";
 import { Sync } from "./sync.js";
 
 const $ = selector => document.querySelector(selector);
@@ -17,9 +18,10 @@ editor.placeholder = "Write in Markdown…";
 editor.setAttribute("aria-label", "Node Markdown");
 
 let doc, tree, heading, sync, undo;
-let active, selected, lastInput;
+let active, current, lastInput;
 const rows = new Map();
 const folded = new Set();
+const selection = setupSelection({ list, rows, visible, focusPreview });
 
 function status(state) {
   const box = $("#status");
@@ -105,10 +107,10 @@ function branch(item) {
       bullet.title = "Drag to move or click for actions";
       li.querySelector(".content").tabIndex = 0;
     } else {
-      bullet.disabled = true;
+      bullet.title = bullet.ariaLabel = "Select branch";
       bullet.draggable = false;
       bullet.removeAttribute("popovertarget");
-      bullet.setAttribute("aria-hidden", "true");
+      li.querySelector(".content").tabIndex = -1;
       li.querySelector(".row-add").remove();
     }
   }
@@ -179,7 +181,10 @@ function render() {
       folded.delete(id);
     }
   }
-  if (!seen.has(selected)) selected = null;
+  if (current && !seen.has(current)) {
+    current = null;
+    $("#actions").hidePopover();
+  }
   if (active && !seen.has(active)) finish();
   const fold = $("#fold-all");
   fold.disabled = !parents;
@@ -188,6 +193,7 @@ function render() {
   stats();
   resizeFields();
   if (query.value) search();
+  if (selection.size) selection.refresh();
 }
 
 // Concurrent toggles insert two marks at the same position in LoroText.
@@ -245,13 +251,14 @@ function save(input, message = input === "title" ? "Edited title" : "Edited node
 function edit(id, start, end = start, direction) {
   if (!sync.editable || !rows.get(id)?.getClientRects().length) return;
   if (active !== id) {
+    selection.clear();
     finish();
     const row = rows.get(id).firstElementChild;
     const content = row.querySelector(".content");
     content.hidden = true;
     content.after(editor);
     row.classList.add("editing");
-    active = selected = id;
+    active = current = id;
   }
   const source = text(id).toString();
   if (source !== editor.value) editor.value = source;
@@ -272,6 +279,12 @@ function finish() {
   if (!li) return;
   li.querySelector(".content").hidden = false;
   if (tree.isNodeDeleted(id) === false) preview(li, text(id).toString());
+}
+
+function focusPreview(id) {
+  finish();
+  current = id;
+  rows.get(id).querySelector(".content").focus({ preventScroll: true });
 }
 
 editor.onblur = finish;
@@ -316,6 +329,39 @@ title.onkeydown = event => {
   }
 };
 $("#add").onclick = () => add();
+
+document.addEventListener("paste", event => {
+  if (!sync?.editable || $("#document").hidden || $("dialog[open]") || event.defaultPrevented) return;
+  if (!event.target.closest("#tree, #selection, #add") && event.target !== document.body) return;
+  const items = readNodes(event.clipboardData);
+  if (!items) return;
+  event.preventDefault();
+  const id = selection.last || event.target.closest(".branch")?.dataset.id;
+  finish();
+  showPath(id);
+  const target = rows.get(id);
+  const index = target ? target.item.index + 1 : list.childElementCount;
+  const blank = target && !selection.size && !target.source && !target.item.children.length;
+  selection.clear();
+  function insert(items, parent, index = 0) {
+    let last;
+    for (const item of items) {
+      last = create(item.meta.text, parent, index++);
+      insert(item.children, last);
+    }
+    return last;
+  }
+  // Reuse a blank insertion line, but never overwrite an existing branch.
+  if (blank) {
+    const first = items.shift();
+    text(id).update(first.meta.text);
+    insert(first.children, id);
+  }
+  const last = insert(items, target?.item.parent ?? undefined, index) || id;
+  save(null, "Pasted nodes");
+  focusPreview(last);
+  rows.get(last).firstElementChild.scrollIntoView({ block: "nearest" });
+});
 
 function visible() {
   return [...list.querySelectorAll(".branch")].filter(li => !li.closest("[hidden]")).map(li => li.dataset.id);
@@ -431,7 +477,7 @@ function format(action) {
 function act(action) {
   if (!sync.editable) return;
   if (action === "undo" || action === "redo") return historyStep(action === "redo");
-  const id = active || selected;
+  const id = active || current;
   if (action === "child") return add(id, true);
   if (action === "delete" && id) return remove(id);
   if (["indent", "outdent", "up", "down"].includes(action)) {
@@ -480,8 +526,7 @@ editor.onkeydown = event => {
   const value = editor.value;
   const start = editor.selectionStart, end = editor.selectionEnd;
   if (key === "Escape") {
-    finish();
-    rows.get(id).querySelector(".content").focus({ preventScroll: true });
+    focusPreview(id);
   } else if (key === "Enter" && !shiftKey) {
     showPath(id);
     const current = rows.get(id).item;
@@ -553,11 +598,16 @@ list.onclick = event => {
   const li = target.closest(".branch");
   if (!li) return;
   const id = li.dataset.id;
+  if (selection.click(event, id, current)) return;
+  selection.clear();
   if (target.closest(".toggle, .count")) return toggle(id);
-  if (!sync.editable) return;
+  if (!sync.editable) {
+    current = id;
+    return;
+  }
   if (target.closest(".row-add")) return add(id);
   if (target.closest(".bullet")) {
-    selected = id;
+    current = id;
     return;
   }
   if (target.closest("a, input, button, textarea") || !window.getSelection().isCollapsed) return;
@@ -572,12 +622,14 @@ list.onchange = event => {
   save(null, box.checked ? "Checked task" : "Unchecked task");
 };
 list.onkeydown = event => {
-  if (!sync.editable || event.defaultPrevented || !event.target.classList.contains("content")) return;
+  if (event.defaultPrevented || !event.target.matches(".content, .bullet, textarea")) return;
   const id = event.target.closest(".branch").dataset.id;
+  if (selection.keydown(event, id)) return;
+  if (!sync.editable || !event.target.classList.contains("content")) return;
   // Escape puts focus on this preview. Preserve the last caret there, but
   // leave native Tab navigation alone on unrelated previews and controls.
-  if (id === selected && handleTab(event, id)) return;
-  if (event.key === "Escape") selected = null;
+  if (!selection.size && id === current && handleTab(event, id)) return;
+  if (event.key === "Escape" && !selection.size) current = null;
   if (event.key === "Enter" || event.key === " ") {
     event.preventDefault();
     edit(id);
@@ -598,19 +650,23 @@ for (const button of document.querySelectorAll("[data-action]")) {
     act(button.dataset.action);
   };
 }
+$("#select-branch").onclick = () => {
+  $("#actions").hidePopover();
+  selection.toggle(current);
+};
 for (const button of document.querySelectorAll("button[aria-label]")) button.title = button.ariaLabel;
 for (const menu of document.querySelectorAll(".menu")) {
   menu.addEventListener("beforetoggle", event => {
     if (event.newState !== "open") return;
     const target = event.source || document.activeElement;
     const rect = target.getBoundingClientRect();
-    const height = menu.id === "actions" ? 244 : 94;
+    const height = menu.id === "actions" ? 282 : 94;
     menu.style.left = Math.max(4, Math.min(rect.left, innerWidth - 238)) + "px";
     menu.style.top = (rect.bottom + height < innerHeight ? rect.bottom : Math.max(4, rect.top - height)) + "px";
     if (menu.id !== "actions") return;
     const li = target.closest(".branch");
     if (!li) return;
-    selected = li.dataset.id;
+    current = li.dataset.id;
     menu.querySelector('[data-action="outdent"]').disabled = !li.item.parent;
     menu.querySelector('[data-action="indent"]').disabled = !li.previousElementSibling;
     menu.querySelector('[data-action="up"]').disabled = !li.previousElementSibling;
@@ -676,6 +732,7 @@ if (apple) {
 document.addEventListener("keydown", event => {
   if (!sync || $("#document").hidden || $("dialog[open]") || event.isComposing || event.defaultPrevented) return;
   if (event.key === "Escape") formatToggle.ariaExpanded = "false";
+  if (event.key === "Escape" && selection.size) return selection.clear();
   if (event.key === "Escape" && !$("#search-bar").hidden) return dismiss();
   if (!event.metaKey && !event.ctrlKey) return;
   const key = event.key.toLowerCase();
@@ -688,17 +745,9 @@ document.addEventListener("keydown", event => {
 });
 
 function download(name, items) {
-  const lines = ["# " + name, ""];
-  function write(items, indent) {
-    for (const item of items) {
-      const source = taskMarkdown(item.meta.text || "").replace(/^- (?=\[[ xX]\] )/, "");
-      lines.push(indent + "- " + source.replaceAll("\n", "\n" + indent + "  "));
-      write(item.children, indent + "  ");
-    }
-  }
-  write(items, "");
+  const markdown = "# " + name + "\n\n" + (items.length ? outlineMarkdown(items) + "\n" : "");
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([lines.join("\n") + "\n"], { type: "text/markdown" }));
+  a.href = URL.createObjectURL(new Blob([markdown], { type: "text/markdown" }));
   a.download = name + ".md";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);

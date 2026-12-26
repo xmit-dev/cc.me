@@ -51,6 +51,18 @@ move a branch or click it for more controls. Alt+↑/↓ moves branches and
 Alt+←/→ folds and unfolds them. On Apple devices use Control+Shift in place
 of Alt so Option+Arrow remains available for text navigation.
 
+Ctrl-click (⌘-click on Apple devices) to select or deselect a branch.
+Shift-click selects a range of rows. From a node preview, Shift+↑/↓ extends
+the range and Ctrl+A (⌘+A) selects all nodes. On touch screens, tap a bullet,
+choose **Select branch**, then tap other bullets to change the selection.
+Escape clears it. Folded children are included. Search results exclude
+filtered-out nodes from the copy.
+
+Choose **Copy** or use Ctrl+C (⌘+C), even on a read-only link. Paste with
+Ctrl+V (⌘+V) in an editable outline to insert independent copies after the
+target node or selection. Pasting into an empty leaf fills it first. One undo
+reverts the whole paste. Other apps receive a nested Markdown list.
+
 Search filters paths. Terms can match different nodes along the path from a
 root to a result. Type `@` or `#` in search or a node for tag suggestions,
 or click a tag in the preview to toggle its filter. The optional `&q=` field

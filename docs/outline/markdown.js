@@ -36,6 +36,19 @@ export function taskMarkdown(source) {
   });
 }
 
+export function outlineMarkdown(items) {
+  const lines = [];
+  function write(items, indent) {
+    for (const item of items) {
+      const source = taskMarkdown(item.meta.text || "").replace(/^- (?=\[[ xX]\] )/, "");
+      lines.push(indent + "- " + source.replaceAll("\n", "\n" + indent + "  "));
+      write(item.children, indent + "  ");
+    }
+  }
+  write(items, "");
+  return lines.join("\n");
+}
+
 let expanded;
 export function expandTasks(editor, event, id) {
   const last = expanded;

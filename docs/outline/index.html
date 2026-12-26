@@ -67,6 +67,11 @@
           <div class="meta"><span id="mode"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg> Read only</span><span id="nodes"></span><span id="words"></span></div>
         </div>
         <div class="toolbar" role="group" aria-label="Outline tools">
+          <div id="selection" hidden>
+            <span id="selected-count" role="status"></span>
+            <button id="copy-nodes"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button>
+            <button id="clear-selection" aria-label="Clear selection"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+          </div>
           <div id="editing">
             <button data-action="undo" aria-label="Undo"><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button>
             <button data-action="redo" aria-label="Redo"><svg class="icon flip" aria-hidden="true"><use href="#i-undo"/></svg></button>
@@ -128,6 +133,7 @@
       </li>
     </template>
     <div class="menu" id="actions" popover>
+      <button id="select-branch"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg> Select branch</button>
       <button data-action="child"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> Add child</button>
       <button data-action="indent"><svg class="icon" aria-hidden="true"><use href="#i-indent"/></svg> Indent</button>
       <button data-action="outdent"><svg class="icon" aria-hidden="true"><use href="#i-outdent"/></svg> Outdent</button>
@@ -193,6 +199,10 @@
         <dt>Checkbox at line start</dt><dd><kbd>[]</kbd> or <kbd>[x]</kbd></dd>
         <dt>Remove empty node</dt><dd><kbd>Backspace</kbd> or <kbd>Del</kbd></dd>
         <dt>Finish editing</dt><dd><kbd>Esc</kbd></dd>
+        <dt>Select a branch</dt><dd><kbd>Ctrl</kbd> click</dd>
+        <dt>Select a range</dt><dd><kbd>Shift</kbd> click or <kbd>↑</kbd> <kbd>↓</kbd></dd>
+        <dt>Select all in preview</dt><dd><kbd>Ctrl</kbd> <kbd>A</kbd></dd>
+        <dt>Copy or paste nodes</dt><dd><kbd>Ctrl</kbd> <kbd>C</kbd> <kbd>V</kbd></dd>
         <dt>Bold, italic, link</dt><dd><kbd>Ctrl</kbd> <kbd>B</kbd> <kbd>I</kbd> <kbd>K</kbd></dd>
         <dt>Undo or redo</dt><dd><kbd>Ctrl</kbd> <kbd>Z</kbd> <kbd>Y</kbd></dd>
         <dt>Search</dt><dd><kbd>Ctrl</kbd> <kbd>F</kbd></dd>
