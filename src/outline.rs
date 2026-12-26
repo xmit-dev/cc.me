@@ -441,3 +441,124 @@ fn sealed_part(data: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Outline {
+        db: Store,
+        id: String,
+        editor: String,
+    }
+
+    impl Outline {
+        fn new() -> Option<Self> {
+            let endpoint = std::env::var("FLOWER_TEST_ENDPOINT").ok()?;
+            let database =
+                std::env::var("FLOWER_TEST_DATABASE").unwrap_or_else(|_| "cc-me-test".into());
+            let token = std::env::var("FLOWER_CC_ME_TOKEN").ok();
+            Some(Self {
+                db: Store::new(&endpoint, database, token).unwrap(),
+                id: format!("outline-test{}", &Uuid::new_v4().to_string()[..31]),
+                editor: "e".repeat(43),
+            })
+        }
+
+        async fn call(&self, method: &str, editor: &str, mut args: Value) -> Outcome {
+            args["id"] = json!(self.id);
+            args["editor"] = json!(editor);
+            self.db.mutate(method, &args).await.unwrap()
+        }
+
+        async fn push(&self, data: &str) -> Outcome {
+            self.call("outline_push", &self.editor, json!({ "data": data }))
+                .await
+        }
+
+        async fn stage(&self, fold: &str, part: u32, data: &str) -> Outcome {
+            let args = json!({ "fold": fold, "part": part, "data": data });
+            self.call("outline_stage", &self.editor, args).await
+        }
+
+        async fn fold(&self, fold: &str, parts: u32, through: u32) -> Outcome {
+            let args = json!({ "fold": fold, "parts": parts, "through": through });
+            self.call("outline_fold", &self.editor, args).await
+        }
+
+        async fn changes(&self, after: u32) -> Changes {
+            self.db
+                .query("outline_changes", &json!({ "id": self.id, "after": after }))
+                .await
+                .unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_first_editor_can_change_an_outline() {
+        let Some(outline) = Outline::new() else {
+            return;
+        };
+        let stranger = "s".repeat(43);
+        assert_eq!(outline.push("first").await, Outcome::Stored);
+        let data = json!({ "data": "forged" });
+        assert_eq!(
+            outline.call("outline_push", &stranger, data).await,
+            Outcome::Denied
+        );
+        let fold = Uuid::new_v4().to_string();
+        let part = json!({ "fold": fold, "part": 0, "data": "forged" });
+        assert_eq!(
+            outline.call("outline_stage", &stranger, part).await,
+            Outcome::Denied
+        );
+        assert_eq!(outline.stage(&fold, 0, "snapshot").await, Outcome::Stored);
+        let args = json!({ "fold": fold, "parts": 1, "through": 1 });
+        assert_eq!(
+            outline.call("outline_fold", &stranger, args).await,
+            Outcome::Denied
+        );
+        assert_eq!(outline.changes(0).await.changes, ["first"]);
+    }
+
+    #[tokio::test]
+    async fn folding_replaces_old_changes_and_keeps_new_ones() {
+        let Some(outline) = Outline::new() else {
+            return;
+        };
+        for data in ["a", "b", "c", "d"] {
+            assert_eq!(outline.push(data).await, Outcome::Stored);
+        }
+        let fold = Uuid::new_v4().to_string();
+        assert_eq!(outline.stage(&fold, 1, "ahead").await, Outcome::Stale);
+        assert_eq!(outline.stage(&fold, 0, "ab").await, Outcome::Stored);
+        assert_eq!(outline.stage(&fold, 1, "c").await, Outcome::Stored);
+        assert_eq!(outline.fold(&fold, 3, 3).await, Outcome::Stale, "partial");
+        assert_eq!(outline.fold(&fold, 2, 5).await, Outcome::Stale, "future");
+        assert_eq!(outline.fold(&fold, 2, 3).await, Outcome::Stored);
+        assert_eq!(outline.fold(&fold, 2, 3).await, Outcome::Stale, "repeated");
+
+        // Someone who already read the folded changes carries on from there.
+        let recent = outline.changes(3).await;
+        assert_eq!(
+            (recent.changes, recent.next, recent.reset),
+            (vec!["d".to_owned()], 4, false)
+        );
+        // Anyone further behind starts from the snapshot.
+        assert!(outline.changes(0).await.reset);
+        let state: Snapshot = outline
+            .db
+            .query("outline_state", &json!({ "id": outline.id }))
+            .await
+            .unwrap();
+        assert_eq!((state.folded, state.parts), (3, 2));
+        assert_eq!(state.snapshot.as_ref(), Some(&fold));
+        let mut snapshot = String::new();
+        for part in 0..state.parts {
+            let args = json!({ "fold": fold, "part": part });
+            let data: Option<String> = outline.db.query("outline_part", &args).await.unwrap();
+            snapshot += &data.unwrap();
+        }
+        assert_eq!(snapshot, "abc");
+    }
+}

@@ -198,6 +198,47 @@ signaling. Kicking a member renews peer connections throughout the room.
 The passkey origin defaults to `https://cc.me`. For local development use
 `ROOMS_PASSKEY_ORIGIN=http://localhost:3000` and open that same origin.
 
+## Outlines
+
+Open `/outlines` to write nested lists together. Each item is GitHub-flavored
+Markdown: it renders as you leave it and shows its source while you edit. **Share**
+offers two links:
+
+- `/outlines#read=<key>` follows the outline live without changing it.
+- `/outlines#edit=<key>` also edits it, and can derive the read-only link.
+
+The key after `#` identifies the outline and never reaches the server. Nobody
+can recover a lost link. The browser keeps a list of the outlines it opened.
+
+Press Enter for a new item, Tab to indent, and Alt+↑ or Alt+↓ to move an item.
+Drag a bullet to move it, or click it to zoom in. Escape selects whole items.
+Select **Keyboard and Markdown help** in the menu for the other shortcuts.
+Pasting a Markdown list creates items. The menu exports Markdown. Edits made
+offline stay in the browser and merge when it reconnects. Images from other
+sites appear as links, so opening an outline does not reveal readers to them.
+
+### Encryption
+
+The edit key is an Ed25519 seed and the read key is its public key. Browsers
+derive the server identifier and an AES-256-GCM key from the read key, and an
+editing token from the edit key. They sign every [Loro](https://loro.dev) update
+with the edit key, then encrypt it. Readers check each signature, so someone with only
+the read-only link cannot forge changes, even with help from the server.
+
+Flower stores the derived identifier, encrypted updates and a digest of the
+editing token. It can observe timing and padded sizes. It could also withhold recent
+updates, but cannot read or alter them. Editors regularly replace old updates with an
+encrypted snapshot. Snapshots keep the edit history, so anyone with a link
+can recover deleted text and earlier versions. Links cannot be revoked: to
+stop sharing, copy the items into a new outline. An outline holds up to 32 MiB
+of encoded updates.
+
+`docs/loro` contains the unmodified `web` build of `loro-crdt@1.21.3` with its
+license. Run `node --test tests/outlines.mjs` for the outline logic. For the
+browser tests, point `OUTLINES_TEST_URL` at a local gateway and run
+`node --test tests/outlines-browser.mjs` with the Playwright settings described
+under [Encrypted video relay](#encrypted-video-relay).
+
 ## Run
 
 Install the Flower CLI at revision `02eef992bc7d285e9a2655a7ab7c751e66418f80`
