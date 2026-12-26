@@ -144,7 +144,7 @@ function arrangeFeeds() {
   if (stage.hasAttribute("data-pinned")) {
     stage.style.justifyContent = "stretch";
     stage.style.gridTemplateColumns = count > 1 ? "minmax(0, 3fr) minmax(0, 1fr)" : "minmax(0, 1fr)";
-    stage.style.gridTemplateRows = "repeat(" + Math.max(1, count - 1) + ", minmax(0, 1fr))";
+    stage.style.gridTemplateRows = "repeat(" + Math.max(1, count - 1) + ", minmax(4em, 1fr))";
     return;
   }
   const gap = parseFloat(getComputedStyle(stage).columnGap);
@@ -185,7 +185,7 @@ export class RoomMedia {
     this.rememberCall = rememberCall;
     this.devices = new CallDevices(this);
     this.output = this.devices.selected.audiooutput;
-    this.quality = "720";
+    this.quality = $("video-quality").querySelector("input[checked]").value;
     try {
       const saved = localStorage.getItem("cc.me camera quality");
       if (Object.hasOwn(qualityOptions, saved)) this.quality = saved;
@@ -598,7 +598,8 @@ export class RoomMedia {
     const grid = $("call-grid");
     grid.dataset.layout = this.pinned ? "speaker" : this.layout;
     grid.style.setProperty("--call-rows", Math.max(1, participants.size - 1));
-    grid.dataset.count = Math.min(participants.size, 5);
+    grid.style.setProperty("--gallery-columns", Math.ceil(Math.sqrt(participants.size)));
+    grid.dataset.count = participants.size;
     for (const layout of ["gallery", "speaker"]) $(layout + "-layout").setAttribute("aria-pressed", String(!this.pinned && layout === this.layout));
     this.syncTiles(this.gallery, callView, participants, screens);
     // Keep the last speaker through silence. In a tie, keep the current speaker.

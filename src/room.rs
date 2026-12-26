@@ -223,7 +223,10 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>(db: Store) -> Router<S> {
             gate: moderation::Gate::new(),
             broker: broker::Broker::configured().map(Arc::new),
             db,
-            sockets: Arc::new(Semaphore::new(512)),
+            // Shared by all rooms on this gateway, independent of room membership.
+            sockets: Arc::new(Semaphore::new(
+                super::env_usize("ROOMS_MAX_SOCKETS", 1_000_000).clamp(1, Semaphore::MAX_PERMITS),
+            )),
             turn_key: std::env::var("TURN_SECRET")
                 .ok()
                 .filter(|key| !key.trim().is_empty())
@@ -442,11 +445,47 @@ async fn room_socket(
     let mut frame_window = seen;
     let mut frames = 0;
     loop {
+        // During simultaneous joins every socket has a backlog of signals to write.
+        // Catch up on the bounded relay before another write can push us past it.
         tokio::select! {
+            biased;
             revoked = async { privileges.as_mut().unwrap().next().await }, if privileges.is_some() => {
                 let Some(update) = revoked else { break };
                 update?;
                 if !grant.as_mut().unwrap().refresh(&db, &mut socket).await? { break; }
+            }
+            _ = heartbeat.tick() => {
+                if let Some(grant) = &mut grant && !grant.refresh(&db, &mut socket).await? { break; }
+                if turn_key.is_some() && ice_issued.elapsed() >= Duration::from_secs(3600) {
+                    if !send_json(&mut socket, json!({"iceServers": ice_servers(turn_key.as_deref())})).await { break; }
+                    ice_issued = Instant::now();
+                }
+                if seen.elapsed() >= KEEPALIVE * 3 || !send(&mut socket, Message::Ping(Default::default())).await {
+                    break;
+                }
+            }
+            update = watch.next() => {
+                let Some(update) = update else { break };
+                // A single query may cover several buffered cursor notifications.
+                if update?.value <= cursor { continue; }
+                if let Some(grant) = &mut grant && !grant.refresh(&db, &mut socket).await? { break; }
+                let events: Events = db.query("room_events", &json!({ "room": room, "after": cursor })).await?;
+                if events.reset { break; }
+                cursor = events.cursor;
+                for event in events.events {
+                    let message = if let Some(title) = event.title { json!({ "title": title }) }
+                        else if let Some(data) = event.signal {
+                            let member = if let Some(g) = &grant {
+                                let Some(member) = event.member.and_then(|id| g.signal_member(id)) else { continue; };
+                                Some(member)
+                            } else { None };
+                            json!({ "sig": data, "member": member })
+                        }
+                        else if let Some(id) = event.changed { json!({ "change": id, "message": event.message }) }
+                        else if let Some(message) = event.message { json!({ "message": message }) }
+                        else { json!({ "cl": event.wiped }) };
+                    if !send_json(&mut socket, message).await { return Ok(()); }
+                }
             }
             inbound = socket.recv() => {
                 seen = Instant::now();
@@ -517,38 +556,6 @@ async fn room_socket(
                     _ => break,
                 }
             }
-            update = watch.next() => {
-                let Some(update) = update else { break };
-                if update?.value == cursor { continue; }
-                if let Some(grant) = &mut grant && !grant.refresh(&db, &mut socket).await? { break; }
-                let events: Events = db.query("room_events", &json!({ "room": room, "after": cursor })).await?;
-                if events.reset { break; }
-                cursor = events.cursor;
-                for event in events.events {
-                    let message = if let Some(title) = event.title { json!({ "title": title }) }
-                        else if let Some(data) = event.signal {
-                            let member = if let Some(g) = &grant {
-                                let Some(member) = event.member.and_then(|id| g.signal_member(id)) else { continue; };
-                                Some(member)
-                            } else { None };
-                            json!({ "sig": data, "member": member })
-                        }
-                        else if let Some(id) = event.changed { json!({ "change": id, "message": event.message }) }
-                        else if let Some(message) = event.message { json!({ "message": message }) }
-                        else { json!({ "cl": event.wiped }) };
-                    if !send_json(&mut socket, message).await { return Ok(()); }
-                }
-            }
-            _ = heartbeat.tick() => {
-                if let Some(grant) = &mut grant && !grant.refresh(&db, &mut socket).await? { break; }
-                if turn_key.is_some() && ice_issued.elapsed() >= Duration::from_secs(3600) {
-                    if !send_json(&mut socket, json!({"iceServers": ice_servers(turn_key.as_deref())})).await { break; }
-                    ice_issued = Instant::now();
-                }
-                if seen.elapsed() >= KEEPALIVE * 3 || !send(&mut socket, Message::Ping(Default::default())).await {
-                    break;
-                }
-            }
         }
     }
     Ok(())
@@ -557,6 +564,73 @@ async fn room_socket(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn relay_signaling_for_twenty_simultaneous_joins() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio::{net::TcpListener, sync::Barrier};
+        use tokio_tungstenite::{
+            connect_async,
+            tungstenite::{Message, client::IntoClientRequest},
+        };
+
+        let Ok(endpoint) = std::env::var("FLOWER_TEST_ENDPOINT") else {
+            return;
+        };
+        let db = Store::new(
+            &endpoint,
+            std::env::var("FLOWER_TEST_DATABASE").unwrap_or_else(|_| "cc-me-test".into()),
+            std::env::var("FLOWER_CC_ME_TOKEN").ok(),
+        )
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(axum::serve(listener, routes::<()>(db)).into_future());
+        let room = URL_SAFE_NO_PAD.encode(uuid::Uuid::new_v4().as_bytes().repeat(2));
+        let url = format!("ws://{addr}/rooms/ws/{room}");
+
+        const PEOPLE: usize = 20;
+        // One initial presence, then a directed presence, SDP and ICE batch per peer.
+        const FRAMES: usize = 1 + (PEOPLE - 1) * 3;
+        let barrier = Arc::new(Barrier::new(PEOPLE));
+        let mut participants = tokio::task::JoinSet::new();
+        for id in 0..PEOPLE {
+            let mut request = url.as_str().into_client_request().unwrap();
+            request
+                .headers_mut()
+                .insert("origin", format!("http://{addr}").parse().unwrap());
+            let barrier = barrier.clone();
+            participants.spawn(async move {
+                let (mut client, _) = connect_async(request).await.unwrap();
+                let initial = client.next().await.unwrap().unwrap().into_text().unwrap();
+                assert!(serde_json::from_str::<Value>(&initial).unwrap()["history"].is_array());
+                barrier.wait().await;
+                for i in 0..FRAMES {
+                    let size = [700, 350, 4_600][i % 3];
+                    let data = format!("{id:02}{i:02}{}", "x".repeat(size));
+                    let frame = json!({"type": "signal", "data": data});
+                    client.send(Message::text(frame.to_string())).await.unwrap();
+                }
+                let mut next = [0; PEOPLE];
+                while next != [FRAMES; PEOPLE] {
+                    let frame = client.next().await.unwrap().unwrap_or_else(|err| {
+                        panic!("participant {id} disconnected after {next:?}: {err}")
+                    });
+                    if let Message::Text(text) = frame {
+                        let event: Value = serde_json::from_str(&text).unwrap();
+                        let signal = event["sig"].as_str().unwrap();
+                        let sender = signal[..2].parse::<usize>().unwrap();
+                        assert_eq!(signal[2..4].parse::<usize>().unwrap(), next[sender]);
+                        next[sender] += 1;
+                    }
+                }
+            });
+        }
+        timeout(Duration::from_secs(30), participants.join_all())
+            .await
+            .unwrap();
+        server.abort();
+    }
 
     #[tokio::test]
     async fn room_titles_survive_history_wipes_and_reject_stale_edits() {

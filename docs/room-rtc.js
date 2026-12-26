@@ -10,7 +10,6 @@ const PRESENCE_TIMEOUT = 35_000;
 const TYPING_REFRESH = 2000;
 const TYPING_IDLE = 3500;
 const TYPING_EXPIRY = 6000;
-const MAX_PEERS = 7;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -168,7 +167,7 @@ export class RoomConnections {
           } else if (peer.failed) {
             this.send({ type: "reset_request", to: signal.from });
           }
-        } else if (this.peers.size < MAX_PEERS) {
+        } else {
           // A newly discovered peer needs our ID before it sees our offer.
           this.send({ type: "presence", to: signal.from });
           this.newPeer(signal.from, signal);

@@ -4,18 +4,30 @@ import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import test from "node:test";
 
+function launchBrowser() {
+  const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || "playwright-core");
+  return chromium.launch({
+    executablePath: process.env.CHROMIUM_EXECUTABLE,
+    args: ["--use-fake-device-for-media-stream=device-count=3", "--use-fake-ui-for-media-stream",
+      "--autoplay-policy=no-user-gesture-required", "--disable-renderer-backgrounding",
+      "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
+      "--host-resolver-rules=MAP turn.xmit.dev ~NOTFOUND"],
+  });
+}
+
 async function videoFixture() {
   const url = new URL(process.env.ROOMS_VIDEO_TEST_URL);
   assert.ok(["localhost", "127.0.0.1", "[::1]"].includes(url.hostname), "Use a local Rooms test gateway");
   url.hash = randomUUID();
-  const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || "playwright-core");
-  const browser = await chromium.launch({
-    executablePath: process.env.CHROMIUM_EXECUTABLE,
-    args: ["--use-fake-device-for-media-stream=device-count=3", "--use-fake-ui-for-media-stream",
-      "--autoplay-policy=no-user-gesture-required", "--disable-renderer-backgrounding",
-      "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows"],
-  });
-  return { url, browser };
+  return { url, browser: await launchBrowser() };
+}
+
+function trackConnections() {
+  const Native = RTCPeerConnection;
+  window.testConnections = [];
+  window.RTCPeerConnection = class extends Native {
+    constructor(...args) { super(...args); window.testConnections.push(this); }
+  };
 }
 
 test("one encrypted video upload serves multiple viewers and a wrong media key cannot decode it", {
@@ -26,12 +38,8 @@ test("one encrypted video upload serves multiple viewers and a wrong media key c
   const relayJoins = new Map();
   async function join(wrongKey = false) {
     const context = await browser.newContext({ permissions: ["microphone", "camera"] });
+    await context.addInitScript(trackConnections);
     await context.addInitScript(wrong => {
-      const Native = RTCPeerConnection;
-      window.testConnections = [];
-      window.RTCPeerConnection = class extends Native {
-        constructor(...args) { super(...args); window.testConnections.push(this); }
-      };
       if (wrong) {
         const digest = crypto.subtle.digest.bind(crypto.subtle);
         crypto.subtle.digest = async (algorithm, input) => {
@@ -70,7 +78,7 @@ test("one encrypted video upload serves multiple viewers and a wrong media key c
   try {
     const sender = await join();
     await sender.getByRole("button", { name: "Camera and resolution" }).click();
-    await sender.getByRole("radio", { name: "360p", exact: true }).check();
+    assert.ok(await sender.getByRole("radio", { name: "360p", exact: true }).isChecked());
     await sender.keyboard.press("Escape");
     await sender.locator("#toggle-camera").click();
     const dimensions = page => page.locator("#camera-grid video").evaluate(v => [v.videoWidth, v.videoHeight]);
@@ -101,6 +109,75 @@ test("one encrypted video upload serves multiple viewers and a wrong media key c
   } finally {
     await browser.close();
   }
+});
+
+test("simultaneous callers exchange audio and encrypted 360p video without reconnecting", {
+  skip: !process.env.ROOMS_VIDEO_TEST_URL || !process.env.ROOMS_VIDEO_TEST_PARTICIPANTS,
+  timeout: 150_000,
+}, async t => {
+  const count = Number(process.env.ROOMS_VIDEO_TEST_PARTICIPANTS);
+  assert.ok(Number.isSafeInteger(count) && count >= 2, "Use at least two participants");
+  const { url, browser } = await videoFixture();
+  t.after(() => browser.close());
+  // One Chromium process only opened 16 simultaneous fake microphones in local runs.
+  const browsers = [browser];
+  while (browsers.length * 10 < count) {
+    const next = await launchBrowser();
+    t.after(() => next.close());
+    browsers.push(next);
+  }
+  const pages = await Promise.all(Array.from({ length: count }, (_, i) =>
+    browsers[i % browsers.length].newPage({ permissions: ["microphone", "camera"] })));
+  const sockets = { room: 0, relay: 0 };
+  const each = fn => Promise.all(pages.map(fn));
+  await each(async page => {
+    await page.addInitScript(trackConnections);
+    page.on("websocket", socket => {
+      const path = new URL(socket.url()).pathname;
+      if (path.startsWith("/rooms/ws/")) sockets.room++;
+      if (path === "/rtc" || path.startsWith("/rtc/")) sockets.relay++;
+    });
+    await page.goto(url.href);
+    await page.locator("#join-voice").click();
+    await page.locator('#mute-voice[aria-pressed="false"]').waitFor();
+    await page.locator("#toggle-camera").click();
+  });
+  await each(page => page.waitForFunction(count => {
+    const cameras = document.querySelectorAll("#camera-grid video");
+    return document.getElementById("room-status").textContent === count + " online · " + count + " in call" &&
+      cameras.length === count && [...cameras].every(v => v.videoWidth > 0 && v.videoWidth <= 640 && v.videoHeight <= 360);
+  }, count, { timeout: 60_000 }));
+
+  // A roster and attached media elements alone don't prove that RTP is flowing.
+  const sample = () => each(page => page.evaluate(async () => {
+    const audio = {}, video = {}, uploads = {};
+    for (const [index, pc] of window.testConnections.entries()) {
+      if (pc.connectionState !== "connected") continue;
+      for (const row of (await pc.getStats()).values()) {
+        const key = index + "/" + row.id;
+        if (row.type === "inbound-rtp") {
+          if (row.kind === "video") video[key] = row.framesDecoded;
+          if (row.kind === "audio") audio[key] = row.packetsReceived;
+        } else if (row.type === "outbound-rtp" && row.kind === "video") {
+          uploads[key] = row.framesEncoded;
+        }
+      }
+    }
+    return { audio, video, uploads };
+  }));
+  const before = await sample();
+  await new Promise(resolve => setTimeout(resolve, 20_000));
+  const after = await sample();
+  for (const [i, caller] of after.entries()) {
+    for (const [kind, expected] of [["audio", count - 1], ["video", count - 1], ["uploads", 1]]) {
+      const streams = Object.entries(caller[kind]);
+      assert.equal(streams.length, expected, `caller ${i} ${kind} stream count`);
+      for (const [id, value] of streams) {
+        assert.ok(value > before[i][kind][id], `caller ${i} ${kind} stream ${id} stalled or changed`);
+      }
+    }
+  }
+  assert.deepEqual(sockets, { room: count, relay: count });
 });
 
 test("the room and call view show the captured camera directly, even with incoming video paused", {
@@ -274,11 +351,15 @@ test("reloading rejoins the current call with its media settings until the user 
     await caller.locator("#mute-voice").click();
     await caller.locator("#deafen-voice").click();
     await caller.locator("#hide-video").click();
+    await caller.locator("#videoinput-picker").click();
+    await caller.getByRole("radio", { name: "720p", exact: true }).check();
+    await caller.keyboard.press("Escape");
     await caller.locator("#toggle-camera").click();
     await caller.locator("#share-screen").click();
     await peer.waitForFunction(() => document.querySelector("#stage-screen video")?.videoWidth > 0);
     await caller.reload();
     await caller.locator('#toggle-camera[aria-pressed="true"]').waitFor();
+    assert.equal(await caller.locator("#video-quality input:checked").inputValue(), "720");
     await bothInCall();
     await peer.waitForFunction(() => !document.querySelector("#stage-screen video") && document.querySelector("#camera-grid video")?.videoWidth > 0);
     for (const id of ["mute-voice", "deafen-voice", "hide-video"])

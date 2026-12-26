@@ -526,9 +526,6 @@ async fn access(
                         person.label = label;
                         person.agreed = accepted;
                     } else {
-                        if p.people.len() >= 512 {
-                            return Err(error(StatusCode::CONFLICT, "This room is full."));
-                        }
                         p.people.push(Person {
                             id,
                             admission: Some(Uuid::new_v4()),
@@ -841,7 +838,7 @@ mod tests {
         let admin = Uuid::new_v4();
         let guest = Uuid::new_v4();
         let elevation = Uuid::new_v4();
-        let policy = Policy {
+        let mut policy = Policy {
             title: None,
             people: vec![Person {
                 id: admin,
@@ -857,6 +854,16 @@ mod tests {
             epoch: Uuid::new_v4(),
             legacy_video: false,
         };
+        // The next applicant should be admitted even with 512 existing records.
+        policy.people.extend((1..512).map(|_| Person {
+            id: Uuid::new_v4(),
+            admission: Some(Uuid::new_v4()),
+            label: "encrypted".into(),
+            role: Role::Member,
+            agreed: policy.revision,
+            key: None,
+            elevation: None,
+        }));
         let (a, ac) = new_session(&room, admin, Some(elevation), true).unwrap();
         let (b, bc) = new_session(&room, guest, None, true).unwrap();
         commit(

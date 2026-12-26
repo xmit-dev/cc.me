@@ -237,8 +237,9 @@ then use **Latest messages** to return.
 **Join call**
 enables the voice controls. Mute switches off your microphone and deafen silences
 incoming audio. **Hide video** pauses incoming cameras and shared screens. **Show video**
-resumes them. Click the camera icon to toggle your webcam. Its dropdown
-arrow selects a 360p, 720p, or 1080p target. **Share screen** opens the browser’s
+resumes them. Click the camera icon to toggle your webcam. The default is
+360p (640 × 360). Use the dropdown arrow to choose 360p, 720p, or 1080p.
+The browser remembers your choice across rooms. **Share screen** opens the browser’s
 source picker, where you can include audio for supported sources. For sound alone,
 choose **Share computer audio only…** in the microphone dropdown.
 In audio-only mode, Rooms discards the captured video before publishing.
@@ -277,8 +278,11 @@ the invite link. Anyone who knows or guesses it can join and read saved chat.
 The browser derives a separate server identifier and encryption keys from the
 room ID. Flower stores encrypted text history and relays short-lived
 encrypted WebRTC signaling. Browsers exchange file lists, file contents, live nicknames,
-voice activity, audio, and video over WebRTC. Each browser connects to up to
-seven others. ICE uses cluster STUN and falls back to authenticated TURN over
+voice activity, audio, and video over WebRTC. Rooms have no fixed participant
+limit. Each browser connects to every other participant, so a 20-person room
+uses 190 peer connections across the group. Browser resources, bandwidth,
+signaling throughput and gateway capacity limit practical room size.
+ICE uses cluster STUN and falls back to authenticated TURN over
 UDP or TCP at `turn.xmit.dev:3478`. Set `TURN_SECRET` to the cluster coturn
 signing secret to issue short-lived credentials. A local preview can use an
 expiring `TURN_USERNAME` and `TURN_CREDENTIAL` pair.
@@ -302,8 +306,9 @@ With `ROOMS_VIDEO_API_KEY` and `ROOMS_VIDEO_API_SECRET` configured, the gateway
 issues two-minute LiveKit join tickets for camera, display and computer audio on the admitted room socket.
 Expose the SFU’s `/rtc` signaling endpoint on the same origin. Each video source
 publishes one VP8 encoding, with simulcast and backup codecs disabled. Microphone audio
-and file transfers continue over peer connections. The eight-person room
-limit still applies. A deployment without the SFU settings uses direct WebRTC.
+and file transfers continue over peer connections. Use the SFU for large calls.
+With 20 cameras on, each browser uploads one camera stream and receives up to
+19. Without the SFU, direct WebRTC also requires up to 19 camera uploads per browser.
 
 The browser derives a dedicated 256-bit media key from the invite fragment and
 uses LiveKit’s encoded-frame encryption before publishing. The SFU receives
@@ -324,6 +329,13 @@ For a local encrypted-video regression run, point `ROOMS_VIDEO_TEST_URL` at
 a broker-enabled local `/rooms` page and run `node --test tests/room-video.mjs`
 with Playwright Core and Chromium installed. `PLAYWRIGHT_CORE` can select the
 package path and `CHROMIUM_EXECUTABLE` can select the browser binary.
+
+Set `ROOMS_VIDEO_TEST_PARTICIPANTS=20` to include a 20-person call. This CPU-intensive
+test starts up to ten isolated browser contexts per Chromium process, joins
+everyone at once and turns on all microphones and cameras. It checks for
+signaling reconnects, one camera upload per browser and continued audio packet
+reception and video decoding from all 19 peers over a 20-second interval.
+The local run uses synthetic media and does not exercise TURN or WAN conditions.
 
 ### Moderated rooms
 
@@ -378,6 +390,7 @@ nix run github:xmit-co/cc.me
 | `FLOWER_ENDPOINT`         |             `http://127.0.0.1:18420` | Flower API endpoint                                     |
 | `FLOWER_DATABASE`         |                              `cc-me` | Flower database for cc.me                               |
 | `FLOWER_CC_ME_TOKEN`      |                              _empty_ | cc.me service credential for Flower                     |
+| `ROOMS_MAX_SOCKETS`       |                            `1000000` | Concurrent Rooms WebSockets across all rooms per gateway |
 | `INBOX_MAX_REQUESTS`      |                                `100` | Stored encrypted requests per public key                |
 | `INBOX_DEFAULT_GET_LIMIT` |                                  `1` | Default GET/claim batch size when a limit is omitted    |
 | `INBOX_MAX_GET_LIMIT`     |                               `1000` | Cap for requested batch sizes                           |

@@ -90,6 +90,8 @@ export class RoomChat {
           await this.events.messages([message.message], "append");
         } else if (typeof message.sig === "string") {
           this.events.signal(message.sig, message.member);
+          // Peer negotiation doesn't change chat. Avoid a layout pass for every signal in a busy room.
+          return;
         } else if (message.cl) {
           this.before = null;
           this.loading = false;
