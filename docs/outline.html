@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="Write and share end-to-end encrypted outlines in GitHub-flavored Markdown on cc.me." />
+    <title>Outlines · cc.me</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/outlines/outline.css" />
+    <script src="/outlines/app.js" type="module"></script>
+  </head>
+  <body>
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="i-outline" viewBox="0 0 24 24"><path d="M9 6h12M13 12h8M13 18h8"/><path d="M4 6h.1M8 12h.1M8 18h.1" stroke-width="3"/></symbol>
+      <symbol id="i-share" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1a6.5 6.5 0 0 1 13 0v1m3.5-14v6m-3-3h6"/></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.1M12 12h.1M19 12h.1" stroke-width="3"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5.5 5.5"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3"/><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M12 14.5v2"/></symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="m14 6 4 4m-13 9 4-1L20 7l-4-4L5 14Z"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3.5-3.5a4 4 0 0 0-5.7-5.7L12 6.3M14 10a4 4 0 0 0-5.7 0l-3.5 3.5a4 4 0 0 0 5.7 5.7l1.5-1.5"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5 4 9l4 4M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+      <symbol id="i-redo" viewBox="0 0 24 24"><path d="m16 5 4 4-4 4M20 9H10a6 6 0 0 0 0 12h3"/></symbol>
+      <symbol id="i-indent" viewBox="0 0 24 24"><path d="M3 5h18M11 12h10M3 19h18M3 9l3.5 3L3 15"/></symbol>
+      <symbol id="i-outdent" viewBox="0 0 24 24"><path d="M3 5h18M11 12h10M3 19h18M6.5 9 3 12l3.5 3"/></symbol>
+      <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V5m-6 6 6-6 6 6"/></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v15m-6-6 6 6 6-6"/></symbol>
+      <symbol id="i-task" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
+      <symbol id="i-keyboard" viewBox="0 0 24 24"><path d="m7 9 5 5 5-5"/></symbol>
+    </svg>
+    <header class="topbar">
+      <div class="brand-path"><a class="brand" href="/" aria-label="cc.me home">cc.me</a><span class="slash" aria-hidden="true">/</span><a class="home" href="/outlines"><svg class="icon" aria-hidden="true"><use href="#i-outline"/></svg><span>Outlines</span></a></div>
+      <div id="tools" hidden>
+        <span id="status" role="status"><span id="status-dot" aria-hidden="true"></span><span id="status-text"></span></span>
+        <label class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="search" type="search" aria-label="Search this outline" aria-keyshortcuts="/" placeholder="Search" autocomplete="off" /></label>
+        <button type="button" class="icon-button editors" id="undo" aria-label="Undo" title="Undo" disabled><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button>
+        <button type="button" class="icon-button editors" id="redo" aria-label="Redo" title="Redo" disabled><svg class="icon" aria-hidden="true"><use href="#i-redo"/></svg></button>
+        <button type="button" class="icon-button" id="more" popovertarget="menu" aria-label="More" title="More"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button>
+        <button type="button" class="button primary" id="share"><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg>Share</button>
+      </div>
+      <div id="menu" popover aria-label="More">
+        <button type="button" id="copy-markdown">Copy as Markdown</button>
+        <button type="button" id="download-markdown">Download Markdown</button>
+        <hr />
+        <button type="button" id="expand-all">Expand all</button>
+        <button type="button" id="collapse-all">Collapse all</button>
+        <label><input type="checkbox" id="hide-done" />Hide completed tasks</label>
+        <hr />
+        <button type="button" id="show-help">Keyboard and Markdown help</button>
+      </div>
+    </header>
+    <main>
+      <section id="entry" hidden>
+        <h1>Outlines</h1>
+        <p>Organize your thoughts in nested lists, alone or together. Share one link to read and another to edit.</p>
+        <button type="button" class="button primary" id="create">New outline<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+        <p class="notice" id="entry-error" role="alert" hidden></p>
+        <section id="recent" hidden>
+          <h2>Opened in this browser</h2>
+          <ul id="recent-list"></ul>
+        </section>
+        <div class="privacy-note">
+          <strong>End-to-end encrypted</strong>
+          <p>Your browser encrypts every change with a key from the link. The part after <code>#</code> never reaches our servers, so nobody can recover a lost link, including us.</p>
+        </div>
+      </section>
+      <p id="loading" role="status" hidden>Opening outline…</p>
+      <section id="outline" aria-label="Outline" hidden>
+        <nav id="crumbs" aria-label="Parent items" hidden></nav>
+        <h1><div id="head" class="text" dir="auto" data-placeholder="Untitled outline"></div></h1>
+        <ul id="items" class="children" tabindex="0" aria-label="Items"></ul>
+        <button type="button" id="add" hidden><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add an item</button>
+        <p id="nothing" hidden></p>
+      </section>
+      <noscript><p>Enable JavaScript to open an outline.</p></noscript>
+    </main>
+    <div id="touchbar" role="toolbar" aria-label="Edit item" hidden>
+      <button type="button" data-command="outdent" aria-label="Outdent"><svg class="icon" aria-hidden="true"><use href="#i-outdent"/></svg></button>
+      <button type="button" data-command="indent" aria-label="Indent"><svg class="icon" aria-hidden="true"><use href="#i-indent"/></svg></button>
+      <button type="button" data-command="up" aria-label="Move up"><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg></button>
+      <button type="button" data-command="down" aria-label="Move down"><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></button>
+      <button type="button" data-command="task" aria-label="Change task state"><svg class="icon" aria-hidden="true"><use href="#i-task"/></svg></button>
+      <button type="button" data-command="undo" aria-label="Undo"><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button>
+      <button type="button" data-command="redo" aria-label="Redo"><svg class="icon" aria-hidden="true"><use href="#i-redo"/></svg></button>
+      <button type="button" data-command="dismiss" aria-label="Done editing"><svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg></button>
+    </div>
+    <dialog id="share-dialog" aria-labelledby="share-title">
+      <div class="dialog-heading"><h2 id="share-title">Share</h2><button type="button" class="icon-button" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+      <div class="link-card">
+        <label for="read-link"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg>Read-only link</label>
+        <p>Anyone with this link can read the outline and follow changes live, including earlier versions of the text.</p>
+        <div class="input-row"><input id="read-link" readonly /><button type="button" class="button primary" data-copy="read-link">Copy</button></div>
+      </div>
+      <div class="link-card" id="edit-card">
+        <label for="edit-link"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>Read-write link</label>
+        <p>Anyone with this link can also change the outline and share it further. Keep a copy: we cannot recover it for you.</p>
+        <div class="input-row"><input id="edit-link" readonly /><button type="button" class="button" data-copy="edit-link">Copy</button></div>
+      </div>
+      <p class="encrypted"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>End-to-end encrypted. The keys after # stay in your browser.</p>
+      <p class="sr-only" id="share-status" role="status"></p>
+    </dialog>
+    <dialog id="help-dialog" aria-labelledby="help-title">
+      <div class="dialog-heading"><h2 id="help-title">Help</h2><button type="button" class="icon-button" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+      <div class="help-columns">
+        <section class="editors"><h3>Editing</h3>
+          <dl>
+            <dt><kbd>Enter</kbd></dt><dd>New item</dd>
+            <dt><kbd>Shift</kbd> <kbd>Enter</kbd></dt><dd>New line</dd>
+            <dt><kbd>Tab</kbd> / <kbd>Shift</kbd> <kbd>Tab</kbd></dt><dd>Indent, outdent</dd>
+            <dt><kbd>Alt</kbd> <kbd>↑</kbd> / <kbd>↓</kbd></dt><dd>Move item</dd>
+            <dt><kbd data-mod></kbd> <kbd>Enter</kbd></dt><dd>Task, done, plain</dd>
+            <dt><kbd data-mod></kbd> <kbd>Shift</kbd> <kbd>⌫</kbd></dt><dd>Delete item</dd>
+            <dt><kbd data-mod></kbd> <kbd>Z</kbd></dt><dd>Undo your last change</dd>
+          </dl>
+        </section>
+        <section><h3>Navigating</h3>
+          <dl>
+            <dt><kbd data-mod></kbd> <kbd>.</kbd></dt><dd>Collapse, expand</dd>
+            <dt><kbd data-mod></kbd> <kbd>]</kbd> / <kbd>[</kbd></dt><dd>Zoom in, out</dd>
+            <dt><kbd>/</kbd></dt><dd>Search</dd>
+            <dt class="editors"><kbd>Esc</kbd></dt><dd class="editors">Select the item</dd>
+            <dt><kbd>Shift</kbd> <kbd>↑</kbd> / <kbd>↓</kbd></dt><dd>Select several items</dd>
+          </dl>
+        </section>
+        <section class="editors"><h3>GitHub-flavored Markdown</h3>
+          <dl class="syntax">
+            <dt><code>**bold** *italic*</code></dt><dd><strong>bold</strong> <em>italic</em></dd>
+            <dt><code>~~gone~~ `code`</code></dt><dd><del>gone</del> <code>code</code></dd>
+            <dt><code>[label](https://…)</code></dt><dd>Link</dd>
+            <dt><code>[ ] </code></dt><dd>Task</dd>
+            <dt><code># </code> to <code>###### </code></dt><dd>Heading</dd>
+            <dt><code>&gt; </code></dt><dd>Quote</dd>
+            <dt><code>```</code></dt><dd>Code block</dd>
+            <dt><code>| a | b |</code></dt><dd>Table</dd>
+          </dl>
+        </section>
+      </div>
+    </dialog>
+    <div id="toast" role="status" popover="manual"></div>
+  </body>
+</html>

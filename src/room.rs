@@ -33,7 +33,7 @@ use tracing::warn;
 use url::Url;
 
 const FRAME_MAX: usize = 48 * 1024;
-const KEEPALIVE: Duration = Duration::from_secs(25);
+pub(super) const KEEPALIVE: Duration = Duration::from_secs(25);
 
 #[derive(Clone)]
 struct RoomService {
@@ -287,11 +287,7 @@ async fn connect(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
-    if room.len() != 43
-        || !URL_SAFE_NO_PAD
-            .decode(&room)
-            .is_ok_and(|decoded| decoded.len() == 32)
-    {
+    if !derived_id(&room) {
         return StatusCode::NOT_FOUND.into_response();
     }
     if !same_origin(&headers) {
@@ -329,7 +325,15 @@ fn upgrade(
         })
 }
 
-fn same_origin(headers: &HeaderMap) -> bool {
+/// Browsers derive 32-byte identifiers from the secret in the URL fragment.
+pub(super) fn derived_id(id: &str) -> bool {
+    id.len() == 43
+        && URL_SAFE_NO_PAD
+            .decode(id)
+            .is_ok_and(|decoded| decoded.len() == 32)
+}
+
+pub(super) fn same_origin(headers: &HeaderMap) -> bool {
     let origin = headers
         .get(header::ORIGIN)
         .and_then(|value| value.to_str().ok())
@@ -356,7 +360,7 @@ async fn send_json(socket: &mut WebSocket, value: Value) -> bool {
     send(socket, Message::Text(value.to_string().into())).await
 }
 
-fn message_owner(value: &str) -> Option<String> {
+pub(super) fn message_owner(value: &str) -> Option<String> {
     if value.len() != 43 {
         return None;
     }
@@ -364,7 +368,7 @@ fn message_owner(value: &str) -> Option<String> {
     Some(URL_SAFE_NO_PAD.encode(ring::digest::digest(&ring::digest::SHA256, &token)))
 }
 
-fn encoded(data: &str, max: usize) -> bool {
+pub(super) fn encoded(data: &str, max: usize) -> bool {
     data.len() >= 38
         && data.len() <= max
         && data

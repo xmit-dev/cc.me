@@ -17,6 +17,7 @@ bytes = "1.10.1"
 crypto_box = { version = "0.10.0-pre.0", features = ["seal", "std"] }
 curve25519-dalek = "4"
 ed25519-dalek = "2.2.0"
+flate2 = "1"
 sha2 = "0.10"
 ring = "0.17"
 percent-encoding = "2.3"

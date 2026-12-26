@@ -47,6 +47,7 @@ use tracing::{error, info};
 use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
+mod outline;
 mod room;
 
 const ACK_ID_LIMIT: usize = 1000;
@@ -490,6 +491,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let app = Router::new()
         .merge(room::routes(db.clone()))
+        .merge(outline::routes(db.clone()))
         .route("/", get(root))
         .route("/http", get(http_docs))
         .route("/lib", get(library_docs))

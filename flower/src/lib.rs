@@ -753,6 +753,332 @@ mod storage {
         }
         Ok(())
     }
+
+    // Outlines hold end-to-end encrypted Loro updates. Flower sees a derived
+    // identifier, sealed text and the digest of the editing token. An editor
+    // occasionally folds the oldest changes into a sealed snapshot.
+    const OUTLINE_CHUNK: usize = 512 * 1024;
+    const OUTLINE_PARTS: usize = 48;
+    const OUTLINE_CAPACITY: u64 = 32 * 1024 * 1024;
+    const OUTLINE_PAGE: usize = 256;
+    // Readers who started from an older snapshot get this long to finish.
+    const OUTLINE_GRACE: Duration = Duration::from_secs(120);
+
+    #[derive(FlowerType)]
+    pub struct Outline {
+        // SHA-256 of the editing token, set by the first change.
+        editor: String,
+        // Number of the next change. Changes below `folded` are in the snapshot.
+        next: u32,
+        folded: u32,
+        purged: u32,
+        // Characters ever appended, and how many of those the snapshot covers.
+        appended: u64,
+        covered: u64,
+        snapshot: Option<String>,
+        snapshot_parts: u32,
+        snapshot_size: u64,
+    }
+
+    #[derive(FlowerType)]
+    pub struct OutlineChange {
+        data: String,
+        // Value of `Outline::appended` once this change was stored.
+        end: u64,
+    }
+
+    // A snapshot being uploaded, or the one its outline uses.
+    #[derive(FlowerType)]
+    pub struct OutlineFold {
+        outline: String,
+        parts: u32,
+        size: u64,
+    }
+
+    #[derive(FlowerType)]
+    pub enum OutlineOutcome {
+        Stored,
+        Denied,
+        Full,
+        Stale,
+    }
+
+    #[derive(FlowerType)]
+    pub struct OutlineState {
+        pub folded: u32,
+        pub snapshot: Option<String>,
+        pub parts: u32,
+    }
+
+    #[derive(FlowerType)]
+    pub struct OutlineChanges {
+        pub changes: Vec<String>,
+        pub next: u32,
+        pub more: bool,
+        // The requested changes are gone. Start over from the snapshot.
+        pub reset: bool,
+    }
+
+    #[collection(name = "outlines", key = String, value = Outline)]
+    pub struct Outlines;
+
+    #[collection(name = "outline_changes", key = (String, u32), value = OutlineChange)]
+    pub struct OutlineLog;
+
+    #[collection(name = "outline_folds", key = String, value = OutlineFold)]
+    pub struct OutlineFolds;
+
+    #[collection(name = "outline_parts", key = (String, u32), value = String)]
+    pub struct OutlineParts;
+
+    #[query(http)]
+    pub fn outline_state(ctx: &mut QueryCtx<'_, '_>, id: String) -> Result<Option<OutlineState>> {
+        Ok(Outlines::get(ctx, &id)?.map(|outline| OutlineState {
+            folded: outline.folded,
+            snapshot: outline.snapshot,
+            parts: outline.snapshot_parts,
+        }))
+    }
+
+    #[query(http)]
+    pub fn outline_cursor(ctx: &mut QueryCtx<'_, '_>, id: String) -> Result<u32> {
+        Ok(Outlines::get(ctx, &id)?.map_or(0, |outline| outline.next))
+    }
+
+    #[query(http)]
+    pub fn outline_part(
+        ctx: &mut QueryCtx<'_, '_>,
+        fold: String,
+        part: u32,
+    ) -> Result<Option<String>> {
+        OutlineParts::get(ctx, &(fold, part))
+    }
+
+    #[query(http)]
+    pub fn outline_changes(
+        ctx: &mut QueryCtx<'_, '_>,
+        id: String,
+        after: u32,
+    ) -> Result<OutlineChanges> {
+        let (folded, end) =
+            Outlines::get(ctx, &id)?.map_or((0, 0), |outline| (outline.folded, outline.next));
+        let mut page = OutlineChanges {
+            changes: Vec::new(),
+            next: after,
+            more: false,
+            reset: after < folded || after > end,
+        };
+        let mut size = 0;
+        while !page.reset && page.next < end {
+            if page.changes.len() == OUTLINE_PAGE || size >= OUTLINE_CHUNK {
+                page.more = true;
+                break;
+            }
+            match OutlineLog::get(ctx, &(id.clone(), page.next))? {
+                Some(change) => {
+                    size += change.data.len();
+                    page.changes.push(change.data);
+                    page.next += 1;
+                }
+                None => page.reset = true,
+            }
+        }
+        Ok(page)
+    }
+
+    #[mutation(http)]
+    pub fn outline_push(
+        ctx: &mut MutationCtx<'_, '_>,
+        id: String,
+        editor: String,
+        data: String,
+    ) -> Result<OutlineOutcome> {
+        if id.len() != 43 || editor.len() != 43 || data.is_empty() || data.len() > OUTLINE_CHUNK {
+            return Err(fail("invalid_outline_change", "Invalid outline change"));
+        }
+        let mut outline = Outlines::get(ctx, &id)?.unwrap_or_else(|| Outline {
+            editor: editor.clone(),
+            next: 0,
+            folded: 0,
+            purged: 0,
+            appended: 0,
+            covered: 0,
+            snapshot: None,
+            snapshot_parts: 0,
+            snapshot_size: 0,
+        });
+        if outline.editor != editor {
+            return Ok(OutlineOutcome::Denied);
+        }
+        let stored = outline.snapshot_size + outline.appended - outline.covered;
+        if stored + data.len() as u64 > OUTLINE_CAPACITY {
+            return Ok(OutlineOutcome::Full);
+        }
+        let index = outline.next;
+        outline.next = index
+            .checked_add(1)
+            .ok_or_else(|| fail("outline_full", "Outline sequence exhausted"))?;
+        outline.appended += data.len() as u64;
+        let change = OutlineChange {
+            data,
+            end: outline.appended,
+        };
+        OutlineLog::set(ctx, &(id.clone(), index), &change)?;
+        Outlines::set(ctx, &id, &outline)?;
+        Ok(OutlineOutcome::Stored)
+    }
+
+    // Snapshots can exceed one request, so editors upload them in parts before
+    // outline_fold switches the outline over.
+    #[mutation(http)]
+    pub fn outline_stage(
+        ctx: &mut MutationCtx<'_, '_>,
+        id: String,
+        editor: String,
+        fold: String,
+        part: u32,
+        data: String,
+    ) -> Result<OutlineOutcome> {
+        if fold.len() != 36 || data.is_empty() || data.len() > OUTLINE_CHUNK {
+            return Err(fail(
+                "invalid_outline_part",
+                "Invalid outline snapshot part",
+            ));
+        }
+        let Some(outline) = Outlines::get(ctx, &id)? else {
+            return Ok(OutlineOutcome::Stale);
+        };
+        if outline.editor != editor {
+            return Ok(OutlineOutcome::Denied);
+        }
+        let mut staged = OutlineFolds::get(ctx, &fold)?.unwrap_or_else(|| OutlineFold {
+            outline: id.clone(),
+            parts: 0,
+            size: 0,
+        });
+        if staged.outline != id || staged.parts != part || outline.snapshot.as_ref() == Some(&fold)
+        {
+            return Ok(OutlineOutcome::Stale);
+        }
+        if part as usize >= OUTLINE_PARTS {
+            return Ok(OutlineOutcome::Full);
+        }
+        staged.parts += 1;
+        staged.size += data.len() as u64;
+        OutlineParts::set(ctx, &(fold.clone(), part), &data)?;
+        OutlineFolds::set(ctx, &fold, &staged)?;
+        discard_outline_fold(ctx, fold, OUTLINE_GRACE)?;
+        Ok(OutlineOutcome::Stored)
+    }
+
+    // The snapshot must contain every change numbered below `through`.
+    #[mutation(http)]
+    pub fn outline_fold(
+        ctx: &mut MutationCtx<'_, '_>,
+        id: String,
+        editor: String,
+        fold: String,
+        parts: u32,
+        through: u32,
+    ) -> Result<OutlineOutcome> {
+        let Some(mut outline) = Outlines::get(ctx, &id)? else {
+            return Ok(OutlineOutcome::Stale);
+        };
+        if outline.editor != editor {
+            return Ok(OutlineOutcome::Denied);
+        }
+        if through <= outline.folded || through > outline.next {
+            return Ok(OutlineOutcome::Stale);
+        }
+        let Some(staged) = OutlineFolds::get(ctx, &fold)?
+            .filter(|staged| staged.outline == id && staged.parts == parts)
+        else {
+            return Ok(OutlineOutcome::Stale);
+        };
+        let Some(last) = OutlineLog::get(ctx, &(id.clone(), through - 1))? else {
+            return Ok(OutlineOutcome::Stale);
+        };
+        if let Some(previous) = outline.snapshot.replace(fold) {
+            discard_outline_fold(ctx, previous, OUTLINE_GRACE)?;
+        }
+        outline.snapshot_parts = staged.parts;
+        outline.snapshot_size = staged.size;
+        outline.folded = through;
+        outline.covered = last.end;
+        Outlines::set(ctx, &id, &outline)?;
+        purge_outline_after(ctx, id, OUTLINE_GRACE)?;
+        Ok(OutlineOutcome::Stored)
+    }
+
+    fn purge_outline_after(
+        ctx: &mut MutationCtx<'_, '_>,
+        id: String,
+        delay: Duration,
+    ) -> Result<()> {
+        Timers::after(
+            ctx,
+            &format!("outline-purge-{id}"),
+            delay,
+            &PURGE_OUTLINE,
+            &PurgeOutlineArgs { id },
+        )?;
+        Ok(())
+    }
+
+    #[mutation]
+    fn purge_outline(ctx: &mut MutationCtx<'_, '_>, id: String) -> Result<()> {
+        let Some(mut outline) = Outlines::get(ctx, &id)? else {
+            return Ok(());
+        };
+        let end = outline.purged.saturating_add(32).min(outline.folded);
+        for index in outline.purged..end {
+            OutlineLog::delete(ctx, &(id.clone(), index))?;
+        }
+        outline.purged = end;
+        Outlines::set(ctx, &id, &outline)?;
+        if outline.purged < outline.folded {
+            purge_outline_after(ctx, id, Duration::from_millis(20))?;
+        }
+        Ok(())
+    }
+
+    fn discard_outline_fold(
+        ctx: &mut MutationCtx<'_, '_>,
+        fold: String,
+        delay: Duration,
+    ) -> Result<()> {
+        Timers::after(
+            ctx,
+            &format!("outline-fold-{fold}"),
+            delay,
+            &DISCARD_OUTLINE,
+            &DiscardOutlineArgs { fold },
+        )?;
+        Ok(())
+    }
+
+    // Removes replaced snapshots and abandoned uploads, last part first.
+    #[mutation]
+    fn discard_outline(ctx: &mut MutationCtx<'_, '_>, fold: String) -> Result<()> {
+        let Some(mut staged) = OutlineFolds::get(ctx, &fold)? else {
+            return Ok(());
+        };
+        if Outlines::get(ctx, &staged.outline)?
+            .is_some_and(|outline| outline.snapshot.as_ref() == Some(&fold))
+        {
+            return Ok(());
+        }
+        let keep = staged.parts.saturating_sub(16);
+        for part in keep..staged.parts {
+            OutlineParts::delete(ctx, &(fold.clone(), part))?;
+        }
+        if keep == 0 {
+            return OutlineFolds::delete(ctx, &fold);
+        }
+        staged.parts = keep;
+        OutlineFolds::set(ctx, &fold, &staged)?;
+        discard_outline_fold(ctx, fold, Duration::from_millis(20))
+    }
 }
 
 flower_sdk::export!(storage::APP);
