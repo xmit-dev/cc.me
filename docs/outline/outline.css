@@ -81,7 +81,7 @@ nav a { font-size: 18px; font-weight: 660; letter-spacing: -.035em; color: inher
 #status { font-size: 13px; letter-spacing: -.01em; color: var(--muted); margin-right: 10px; }
 #status[data-state=saved] svg { color: var(--green); }
 #status:not([data-state=saved]) svg { display: none; }
-#status:is([data-state=unsaved],[data-state=large],[data-state=offline]), #notice, [data-action=delete] { color: var(--red); }
+#status:is([data-state=unsaved],[data-state=large],[data-state=offline]), #notice, [data-action=delete], #delete-nodes { color: var(--red); }
 #notice { margin-top: 16px; font-size: 14px; }
 main { width: min(840px, 100% - 80px); margin: clamp(36px, 6vh, 72px) auto 0; padding-bottom: 40px; }
 #loading, #error p { color: var(--muted); margin: 12px 0 24px; }
@@ -301,7 +301,7 @@ kbd { border: 1px solid var(--border); border-bottom-width: 2px; }
   #search-bar button { width: 30px; }
 }
 @media (max-width: 540px) {
-  #selection:not([hidden]) ~ :is(#fold-all, #find) { display: none; }
+  #selection:not([hidden]) ~ button { display: none; }
   #selected-count { margin-inline: 2px; }
   #download-version span { display: none; }
   #download-version { padding: 0; width: 34px; flex: none; }

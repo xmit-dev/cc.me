@@ -18,7 +18,7 @@ export function readNodes(clipboard) {
   } catch { /* Leave unrecognized clipboard data to the browser. */ }
 }
 
-export function setupSelection({ list, rows, visible, focusPreview }) {
+export function setupSelection({ list, rows, visible, focusPreview, editable, removeNodes }) {
   const bar = $("#selection");
   const copy = $("#copy-nodes");
   const ids = new Set();
@@ -105,6 +105,18 @@ export function setupSelection({ list, rows, visible, focusPreview }) {
     const { key, shiftKey, altKey, ctrlKey, metaKey, target } = event;
     if (event.isComposing || altKey) return false;
     const editing = target.matches("textarea");
+    if (editable && ids.size && !editing && !shiftKey && window.getSelection().isCollapsed) {
+      if ((ctrlKey || metaKey) && key.toLowerCase() === "x") {
+        event.preventDefault();
+        cut();
+        return true;
+      }
+      if (!ctrlKey && !metaKey && (key === "Backspace" || key === "Delete")) {
+        event.preventDefault();
+        remove(key);
+        return true;
+      }
+    }
     if (ctrlKey || metaKey) {
       if (editing || shiftKey || key.toLowerCase() !== "a") return false;
       const order = visible();
@@ -136,15 +148,39 @@ export function setupSelection({ list, rows, visible, focusPreview }) {
     return items;
   }
 
-  document.addEventListener("copy", event => {
-    if (!ids.size || !event.clipboardData || !window.getSelection().isCollapsed) return;
+  function remove(command) {
+    const selected = new Set(ids);
+    clear();
+    removeNodes(selected, command);
+  }
+
+  let copied = false;
+  function write(event) {
+    if (!ids.size || event.defaultPrevented || !event.clipboardData || !window.getSelection().isCollapsed) return;
     const items = branches();
     event.clipboardData.setData("text/plain", outlineMarkdown(items));
     event.clipboardData.setData(type, JSON.stringify(items, ["meta", "text", "children"]));
     event.preventDefault();
+    copied = true;
     copy.querySelector("span").textContent = "Copied";
-  });
-  // Use the same user-initiated copy event for the toolbar and the shortcut.
+    if (event.type === "cut") remove("Cut");
+  }
+
+  // Previews aren't native cut targets. WebKit returns false for a handled
+  // copy event, so check that our handler actually wrote both formats.
+  function cut() {
+    copied = false;
+    document.execCommand("copy");
+    if (copied) remove("Cut");
+  }
+  document.addEventListener("copy", write);
+  $("#cut-nodes").hidden = $("#delete-nodes").hidden = !editable;
+  if (editable) {
+    document.addEventListener("cut", write);
+    $("#cut-nodes").onclick = cut;
+    $("#delete-nodes").onclick = () => remove("Delete");
+  }
+  bar.onkeydown = event => { keydown(event, anchor); };
   copy.onclick = () => document.execCommand("copy");
   $("#clear-selection").onclick = clear;
   function clearOutside(event) {

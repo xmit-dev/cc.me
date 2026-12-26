@@ -17,11 +17,10 @@ editor.dir = "auto";
 editor.placeholder = "Write in Markdown…";
 editor.setAttribute("aria-label", "Node Markdown");
 
-let doc, tree, heading, sync, undo;
+let doc, tree, heading, sync, undo, selection;
 let active, current, lastInput;
 const rows = new Map();
 const folded = new Set();
-const selection = setupSelection({ list, rows, visible, focusPreview });
 
 function status(state) {
   const box = $("#status");
@@ -56,6 +55,7 @@ async function start() {
   tree = doc.getTree("outline");
   heading = doc.getText("title");
   sync = new Sync(doc, merge, status);
+  selection = setupSelection({ list, rows, visible, focusPreview, editable: sync.editable, removeNodes });
   const blank = !sync.access;
   if (blank) sync.changed();
   else await sync.open();
@@ -169,8 +169,9 @@ function render() {
         if (li.isConnected && ul.moveBefore) ul.moveBefore(li, next);
         else ul.insertBefore(li, next);
       }
-      next = li.nextElementSibling;
       reconcile(li.lastElementChild, item.children);
+      // Undoing a deletion can move the next sibling back under this branch.
+      next = li.nextElementSibling;
     }
   }
   reconcile(list, tree.toJSON());
@@ -424,6 +425,36 @@ function remove(id, emptyKey) {
   else if (emptyKey === "Delete" && next) edit(next, 0);
   else if (previous) edit(previous);
   else edit(list.firstElementChild?.dataset.id, 0);
+}
+
+function removeNodes(selected, command) {
+  if (!sync.editable || !selected.size) return;
+  showPath(visible().find(id => selected.has(id)));
+  const order = visible();
+  const first = order.findIndex(id => selected.has(id));
+  const previous = order[first - 1];
+  const next = order.slice(first).find(id => !selected.has(id));
+
+  // A range can stop partway through a branch. Move surviving subtrees
+  // (including filtered-out ones) into the gap before deleting their parent.
+  function promote(item, before) {
+    for (const child of item.children) {
+      if (selected.has(child.id)) promote(child, before);
+      else node(child.id).moveBefore(before);
+    }
+  }
+  for (const id of selected) {
+    const item = rows.get(id).item;
+    if (selected.has(item.parent)) continue;
+    promote(item, node(id));
+    tree.delete(id);
+  }
+  save(null, command === "Cut" ? "Cut nodes" : "Deleted nodes");
+  const focus = command === "Delete" ? next || previous : previous || next;
+  if (focus) {
+    focusPreview(focus);
+    rows.get(focus).firstElementChild.scrollIntoView({ block: "nearest" });
+  } else $("#add").focus();
 }
 
 function historyStep(redo) {

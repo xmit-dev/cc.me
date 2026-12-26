@@ -290,6 +290,7 @@ test("extend and clear a keyboard selection, and copy a range from a read-only o
   const reader = await open((await links(page)).view);
   await reader.locator(content).nth(1).click({ modifiers: ["Control"] });
   await reader.locator(content).nth(2).click({ modifiers: ["Shift"] });
+  for (const key of ["Delete", "Backspace", "Control+x"]) await reader.keyboard.press(key);
   assert.equal(await reader.locator(".row.selected").count(), 2);
   await reader.keyboard.press("Control+c");
   await reader.keyboard.press("Control+v");
@@ -307,6 +308,117 @@ test("extend and clear a keyboard selection, and copy a range from a read-only o
   await press("End");
   await press("Control+v");
   assert.equal(await page.inputValue(editor), "HereHere");
+  await press("Shift+ArrowLeft");
+  await press("Control+x");
+  assert.equal(await page.inputValue(editor), "HereHer");
+  await press("Control+v");
+  assert.equal(await page.inputValue(editor), "HereHere");
+});
+
+test("Delete and Backspace preserve children outside a partial or filtered selection", options, async t => {
+  const page = await (await fixture(t))(url);
+  const press = key => page.keyboard.press(key);
+  const roots = page.locator("#tree > li > .row > .content");
+  await page.click("#add");
+  await page.fill(editor, "Before");
+  await press("Enter");
+  await page.fill(editor, "Parent");
+  await press("Enter");
+  await press("Tab");
+  await page.fill(editor, "Child");
+  await press("Enter");
+  await press("Tab");
+  await page.fill(editor, "Keep");
+  await page.click("#add");
+  await page.fill(editor, "After");
+  await press("Escape");
+
+  for (const key of ["Delete", "Backspace"]) {
+    if (key === "Backspace") {
+      await page.click("#find");
+      await page.fill("#query", "Child");
+    }
+    await roots.nth(1).click({ modifiers: ["Control"] });
+    if (key === "Delete") await page.locator(content).nth(2).click({ modifiers: ["Shift"] });
+    assert.deepEqual(await page.locator(".row.selected .content").allInnerTexts(), ["Parent", "Child"]);
+    await press(key);
+    assert.equal(await page.locator(".row.selected").count(), 0);
+    await press("Escape");
+    assert.deepEqual(await roots.allInnerTexts(), ["Before", "Keep", "After"]);
+    await press("Control+z");
+    assert.deepEqual(await roots.allInnerTexts(), ["Before", "Parent", "After"]);
+    assert.equal(await page.innerText("#tree > li > ul > li > ul .content"), "Keep");
+  }
+});
+
+test("cut and paste separate branches with independent undo and redo steps", options, async t => {
+  const page = await (await fixture(t))(url, { permissions: ["clipboard-read"] });
+  const press = key => page.keyboard.press(key);
+  const roots = page.locator("#tree > li > .row > .content");
+  await page.click("#add");
+  await page.fill(editor, "Parent");
+  await press("Enter");
+  await press("Tab");
+  await page.fill(editor, "Child");
+  await page.click("#add");
+  await page.fill(editor, "Keep");
+  await press("Enter");
+  await page.fill(editor, "Last");
+  await press("Escape");
+  await roots.last().click({ modifiers: ["Control"] });
+  await roots.first().click({ modifiers: ["Control"] });
+  await press("Control+x");
+  await press("Escape");
+  assert.deepEqual(await page.locator(content).allInnerTexts(), ["Keep"]);
+  assert.equal(await page.evaluate(async () => (await navigator.clipboard.readText()).trimEnd()),
+    "- Parent\n  - Child\n- Last");
+  await roots.first().click();
+  await press("Control+v");
+  assert.deepEqual(await roots.allInnerTexts(), ["Keep", "Parent", "Last"]);
+  assert.equal(await page.innerText("#tree > li:nth-child(2) > ul .content"), "Child");
+  await press("Control+z");
+  assert.deepEqual(await page.locator(content).allInnerTexts(), ["Keep"]);
+  await press("Control+z");
+  assert.deepEqual(await page.locator(content).allInnerTexts(), ["Parent", "Child", "Keep", "Last"]);
+  await press("Control+y");
+  assert.deepEqual(await page.locator(content).allInnerTexts(), ["Keep"]);
+  await press("Control+y");
+  assert.deepEqual(await page.locator(content).allInnerTexts(), ["Keep", "Parent", "Child", "Last"]);
+});
+
+test("Cmd+X only removes nodes after a clipboard write and can paste into an empty outline", options, async t => {
+  const page = await (await fixture(t))(url);
+  const press = key => page.keyboard.press(key);
+  await page.fill("#title", "Keep title");
+  await press("Enter");
+  await page.fill(editor, "Parent");
+  await press("Enter");
+  await press("Tab");
+  await page.fill(editor, "Child");
+  await press("Escape");
+  await page.click("#fold-all");
+  await page.locator(content).first().click({ modifiers: ["Meta"] });
+
+  await page.evaluate(() => { document.execCommand = () => false; });
+  await press("Meta+x");
+  assert.equal(await page.locator(".row.selected").count(), 2);
+  // WebKit can return false even when the copy handler ran successfully.
+  await page.evaluate(() => {
+    document.execCommand = command => {
+      Document.prototype.execCommand.call(document, command);
+      return false;
+    };
+  });
+  await press("Meta+x");
+  assert.equal(await page.locator(content).count(), 0);
+  await press("Control+v");
+  assert.deepEqual(await page.locator(content).allInnerTexts(), ["Parent", "Child"]);
+  assert.equal(await page.locator("#tree > li").count(), 1);
+  assert.equal(await page.inputValue("#title"), "Keep title");
+  await press("Meta+z");
+  assert.equal(await page.locator(content).count(), 0);
+  await press("Meta+Shift+z");
+  assert.equal(await page.locator(content).count(), 2);
 });
 
 test("tap bullets to copy filtered branches and paste beside the selection", options, async t => {

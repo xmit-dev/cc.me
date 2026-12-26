@@ -55,13 +55,15 @@ Ctrl-click (⌘-click on Apple devices) to select or deselect a branch.
 Shift-click selects a range of rows. From a node preview, Shift+↑/↓ extends
 the range and Ctrl+A (⌘+A) selects all nodes. On touch screens, tap a bullet,
 choose **Select branch**, then tap other bullets to change the selection.
-Escape clears it. Folded children are included. Search results exclude
-filtered-out nodes from the copy.
+Escape clears it. The selection includes folded children and excludes nodes
+hidden by a search.
 
-Choose **Copy** or use Ctrl+C (⌘+C), even on a read-only link. Paste with
-Ctrl+V (⌘+V) in an editable outline to insert independent copies after the
-target node or selection. Pasting into an empty leaf fills it first. One undo
-reverts the whole paste. Other apps receive a nested Markdown list.
+Choose **Copy** or use Ctrl+C (⌘+C), even on a read-only link. In an editable
+outline, Ctrl+X (⌘+X) cuts the selection. Delete or Backspace removes it.
+Unselected children move up to fill the gap. Paste with Ctrl+V (⌘+V) to
+insert independent copies after the target node or selection. Pasting into
+an empty leaf fills it first. Each cut, deletion or paste takes one undo
+step. Other apps receive a nested Markdown list.
 
 Search filters paths. Terms can match different nodes along the path from a
 root to a result. Type `@` or `#` in search or a node for tag suggestions,
