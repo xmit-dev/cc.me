@@ -299,6 +299,44 @@ test("checking and unchecking update a sibling view tab and a focused editor liv
   }
 });
 
+test("clicking an unfocused task saves even when a cancelled poll is still pending", options, async t => {
+  const open = await fixture(t);
+  const first = await open(url);
+  await first.click("#add");
+  await first.fill(editor, "[ ] Pack\n[ ] Book");
+  await first.keyboard.press("Escape");
+  const { edit, view } = await links(first);
+  const sender = await open(edit);
+  const reader = await open(view);
+
+  // Simulate WebKit leaving a superseded long poll pending after abort().
+  // Hold a real response so it can also arrive out of order after the PUT.
+  await sender.addInitScript(() => {
+    const request = window.fetch;
+    window.fetch = async (input, options) => {
+      if (!String(input).includes("?since=") || window.releasePoll) return request(input, options);
+      const stale = await request(String(input).split("?")[0]);
+      await new Promise(resolve => { window.releasePoll = resolve; });
+      return stale;
+    };
+  });
+  await sender.reload();
+  await sender.waitForFunction(() => !!window.releasePoll);
+  const task = page => page.getByRole("checkbox", { name: "Book" });
+  assert.equal(await sender.locator(editor).count(), 0);
+  await task(sender).click();
+  await reader.getByRole("checkbox", { name: "Book", checked: true }).waitFor({ timeout: 2500 });
+  await saved(sender);
+  assert.equal(await sender.locator(editor).count(), 0);
+  await sender.evaluate(() => window.releasePoll());
+  const write = sender.waitForResponse(r => r.request().method() === "PUT");
+  await task(sender).click();
+  assert.equal((await write).status(), 200);
+  for (const page of [reader, first]) {
+    await page.getByRole("checkbox", { name: "Book", checked: false }).waitFor();
+  }
+});
+
 test("concurrent offline checks and unchecks merge without rewriting typed markers", options, async t => {
   const open = await fixture(t);
   const a = await open(url);

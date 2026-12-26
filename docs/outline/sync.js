@@ -106,7 +106,7 @@ export class Sync {
     this.status("saving");
     // Interrupt only a long poll. Finish a write (or conflict resolution)
     // before exporting any newer edits made while it was in flight.
-    this.watch?.abort();
+    this.cancelWatch?.();
     // Keep a bounded delay during continuous typing.
     if (this.immediate || !queued || !this.timer) this.schedule(this.immediate ? 0 : 350);
   }
@@ -150,18 +150,42 @@ export class Sync {
     if (!this.dirty) this.draft(null);
   }
 
-  async pull(wait) {
-    const query = wait ? "?since=" + encodeURIComponent(this.version) : "";
-    const signal = AbortSignal.timeout(30000);
-    if (wait) this.watch = new AbortController();
+  async read(watchSignal) {
+    const query = watchSignal ? "?since=" + encodeURIComponent(this.version) : "";
     const response = await fetch(this.access.endpoint + query, {
       // Allow tabs sharing a browser cache to long-poll independently.
       cache: "no-store",
-      signal: wait ? AbortSignal.any([signal, this.watch.signal]) : signal,
+      signal: watchSignal ?? AbortSignal.timeout(30000),
     });
-    if (response.status === 204) return;
+    if (response.status === 204) return null;
     if (!response.ok) throw new Error("Sync failed");
-    const { data, version } = await response.json();
+    return response.json();
+  }
+
+  async watch() {
+    // WebKit can leave a fetch using AbortSignal.any pending until the server
+    // responds. Use the controller directly and unblock writes independently
+    // of when fetch settles. A superseded response must never reach merge().
+    const controller = new AbortController();
+    const cancelled = new Promise(resolve => {
+      this.cancelWatch = () => {
+        resolve(null);
+        controller.abort();
+      };
+    });
+    const timeout = setTimeout(() => controller.abort(), 30000);
+    try {
+      return await Promise.race([this.read(controller.signal), cancelled]);
+    } finally {
+      clearTimeout(timeout);
+      this.cancelWatch = null;
+    }
+  }
+
+  async pull(wait) {
+    const record = wait ? await this.watch() : await this.read();
+    if (!record) return;
+    const { data, version } = record;
     this.merge(unseal(data, this.access.secret));
     this.version = version;
   }
@@ -187,13 +211,10 @@ export class Sync {
         this.status("large");
         return;
       }
-      if (!this.watch?.signal.aborted) {
-        this.status(this.dirty ? "unsaved" : "offline");
-        delay = this.retry;
-        this.retry = Math.min(15000, this.retry * 2);
-      }
+      this.status(this.dirty ? "unsaved" : "offline");
+      delay = this.retry;
+      this.retry = Math.min(15000, this.retry * 2);
     } finally {
-      this.watch = null;
       this.writing = this.busy = false;
     }
     this.schedule(delay || (this.dirty && !this.immediate ? 300 : 0));
