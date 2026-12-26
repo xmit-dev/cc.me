@@ -71,21 +71,51 @@ or click a tag in the preview to toggle its filter. The optional `&q=` field
 in the URL fragment includes the filter when sharing either link. Clearing it
 reveals the entire outline. No filter or tag index is sent to the server.
 
-**Version history** previews the encrypted Loro history locally and can
-download the selected version as Markdown. Earlier clients did not record
-timestamps and may have grouped several edits into a single revision. **More
-options** downloads the current outline, including folded and filtered nodes.
+Use **More options** to download the whole outline as Markdown or MediaWiki
+wikitext (`.wiki`), including folded and filtered nodes. **Version history**
+previews earlier revisions locally and offers both downloads for the selected
+version. MediaWiki exports use nested bullets, check marks for tasks and links
+for external images. Downloads are unencrypted and omit contributor IDs.
+Older clients may have grouped several edits into a single undated revision.
 
 **Share** offers a read-only link and an edit link. Keep the edit link to
-return later. There is no account or key recovery. Both links grant access to
+return later. Signing in cannot recover a lost link. Both links grant access to
 the full Loro snapshot, including edit history. A read-only viewer can follow
 live changes and copy the read-only link. Only editors can sign changes.
+
+Open **Participants** to see current editors, past contributors, their full
+IDs and connection status. Compare IDs when names match. Read-only viewers
+appear as an anonymous count. Each contributor gets a color on their first
+edit in this outline, starting at hues 0°, 180°, 90°, 270°, 45°, 225°, 135°
+and 315°. Live cursors use the same colors as the faint highlights on the
+title and node text. History shows authorship too. Older or unverified text
+stays uncolored.
+
+Guests keep a separate signing key for each outline in browser storage.
+Clearing site data loses that identity. Choose **Sign in** to create or use
+a passkey across devices. In an editable outline, signing in links this
+browser’s earlier guest edits to your account. Select your account to change
+your optional display name or sign out. Subsequent guest edits get a fresh
+identity. cc.me stores your account and name. People with links can recognize
+your account ID and name across outlines you contribute to.
 
 The fragment after `#edit=` contains two independent random 32-byte values,
 an Ed25519 signing seed and a secretbox key, encoded together as unpadded
 base64url. The `#view=` fragment replaces the signing seed with its public key.
 The public key identifies the same document from either link. The signing seed
 and encryption key stay in the browser.
+
+Browsers verify separate Ed25519 signatures on edit batches and cursor
+updates. Guest IDs are public keys. For signed-in editors, browsers trust
+cc.me to certify each tab’s public key, account ID and display name. Linking
+guest edits requires signatures from both keys. Names are self-selected.
+Anyone with the edit link can still change or delete shared content.
+
+The WebSocket relay uses a separate Flower record that expires after 20
+seconds without updates. Cursor positions are encrypted and never enter
+version history or the activity counters. If cursors disconnect, the browser
+keeps syncing edits independently. This uses the existing Flower record and
+watch APIs and needs no storage module migration.
 
 Loro tracks the ordered tree, a text container for each node and one for the
 title. The browser encrypts snapshots with TweetNaCl secretbox and signs the
@@ -103,8 +133,8 @@ including empty outlines. Updates count subsequent successful saves, which
 can include several edits. Reads and rejected writes don’t increment counters.
 The per-outline record of the last active hour expires at the next UTC day
 boundary. Select **End-to-end encrypted** in the editor for privacy details.
-Deploy the updated Flower storage module before the gateway so that the
-`outline_save` mutation and `outline_activity` query are available.
+The Flower storage module must provide the existing `outline_save` mutation
+and `outline_activity` query.
 
 The browser assets are served locally. `docs/outline/loro-1.21.3` contains the
 license and `web/loro_wasm_bg.wasm` from `loro-crdt@1.21.3`, plus its web entry
@@ -119,9 +149,18 @@ Rebuild with `esbuild node_modules/highlight.js/es/common.js --bundle
 --format=esm --minify --supported:template-literal=false
 --outfile=docs/outline/highlight-11.11.1/common.js`.
 
-With a local gateway and Flower running, set `OUTLINE_TEST_URL` to
-`http://127.0.0.1:3000/outline` and run `node --test tests/outline.mjs` with
-Playwright Core and Chromium installed. `PLAYWRIGHT_CORE` and
+For local passkeys, start the gateway with
+`OUTLINE_PASSKEY_ORIGIN=http://localhost:3000` (default `https://cc.me`).
+Open that exact origin. With Flower running and Playwright Core and Chromium
+installed, run the browser tests against the local gateway.
+
+```sh
+OUTLINE_TEST_URL=http://localhost:3000/outline \
+OUTLINE_PASSKEY_TEST_URL=http://localhost:3000/outline \
+node --test tests/outline*.mjs
+```
+
+`PLAYWRIGHT_CORE` and
 `CHROMIUM_EXECUTABLE` can override their paths. Set `FLOWER_TEST_ENDPOINT` and
 `FLOWER_TEST_DATABASE` to a configured test database for the storage tests in
 `cargo test --locked`.

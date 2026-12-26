@@ -34,7 +34,7 @@ url = "2.5.4"
 tokio-tungstenite = "0.26"
 futures-util = "0.3.32"
 flower-client = { git = "https://github.com/ipsomachina/flower", rev = "02eef992bc7d285e9a2655a7ab7c751e66418f80" }
-webauthn-rs = { version = "0.5", default-features = false, features = ["danger-allow-state-serialisation"] }
+webauthn-rs = { version = "0.5", default-features = false, features = ["conditional-ui", "danger-allow-state-serialisation"] }
 
 [dev-dependencies]
 http-body-util = "0.1"

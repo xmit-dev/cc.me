@@ -3,13 +3,13 @@
 const encoder = new TextEncoder();
 const base = location.origin + "/outline";
 
-function encode(bytes) {
+export function encode(bytes) {
   let s = "";
   for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(s).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
-function decode(value) {
+export function decode(value) {
   return Uint8Array.from(atob(value.replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0));
 }
 
@@ -26,17 +26,16 @@ function keys(fragment) {
   };
 }
 
-function seal(bytes, secret) {
+export function seal(bytes, secret) {
   const nonce = nacl.randomBytes(nacl.secretbox.nonceLength);
   const ciphertext = nacl.secretbox(bytes, nonce, secret);
   const data = new Uint8Array(nonce.length + ciphertext.length);
   data.set(nonce);
   data.set(ciphertext, nonce.length);
-  return encode(data);
+  return data;
 }
 
-function unseal(data, secret) {
-  const bytes = decode(data);
+export function unseal(bytes, secret) {
   const n = nacl.secretbox.nonceLength;
   const snapshot = nacl.secretbox.open(bytes.subarray(n), bytes.subarray(0, n), secret);
   if (!snapshot) throw new Error("Unable to decrypt this outline. Check the full link.");
@@ -55,7 +54,11 @@ export class Sync {
     this.merge = merge;
     this.status = status;
     window.addEventListener("online", () => {
-      if (this.dirty || this.version) this.schedule(0);
+      this.check();
+    });
+    window.addEventListener("offline", () => {
+      this.cancelWatch?.();
+      this.status(this.dirty || this.writing ? "unsaved" : "offline");
     });
     window.addEventListener("pagehide", () => {
       if (this.dirty || this.writing) this.draft(this.snapshot());
@@ -79,7 +82,7 @@ export class Sync {
     if (pending) {
       // A reload can interrupt even the create request. Try create-only and
       // resolve a conflict by merging the server snapshot as usual.
-      this.doc.import(unseal(pending, this.access.secret));
+      this.doc.import(unseal(decode(pending), this.access.secret));
       this.changed();
       return;
     }
@@ -87,9 +90,17 @@ export class Sync {
     if (response.status === 404) throw new Error("Outline not found. Check the link or ask the editor to finish saving.");
     if (!response.ok) throw new Error("Couldn’t load the outline. Please try again.");
     const { data, version } = await response.json();
-    this.doc.import(unseal(data, this.access.secret));
+    this.doc.import(unseal(decode(data), this.access.secret));
     this.version = version;
     this.status("saved");
+  }
+
+  // A silent socket failure might be a lost network or just the relay.
+  // Check storage now instead of waiting for a long poll to time out.
+  check() {
+    if (!navigator.onLine || !(this.version || this.dirty) || this.probing) return;
+    this.probing = true;
+    this.cancelWatch?.();
     this.schedule(0);
   }
 
@@ -103,7 +114,7 @@ export class Sync {
     const queued = this.dirty;
     this.dirty = true;
     this.immediate ||= creating || immediate;
-    this.status("saving");
+    this.status(navigator.onLine && this.retry === 1000 ? "saving" : "unsaved");
     // Interrupt only a long poll. Finish a write (or conflict resolution)
     // before exporting any newer edits made while it was in flight.
     this.cancelWatch?.();
@@ -118,7 +129,8 @@ export class Sync {
   }
 
   snapshot() {
-    return seal(this.doc.export({ mode: "snapshot" }), this.access.secret);
+    this.beforeSnapshot?.();
+    return encode(seal(this.doc.export({ mode: "snapshot" }), this.access.secret));
   }
 
   draft(data) {
@@ -155,7 +167,7 @@ export class Sync {
     const response = await fetch(this.access.endpoint + query, {
       // Allow tabs sharing a browser cache to long-poll independently.
       cache: "no-store",
-      signal: watchSignal ?? AbortSignal.timeout(30000),
+      signal: watchSignal ?? AbortSignal.timeout(8000),
     });
     if (response.status === 204) return null;
     if (!response.ok) throw new Error("Sync failed");
@@ -169,7 +181,7 @@ export class Sync {
     const controller = new AbortController();
     const cancelled = new Promise(resolve => {
       this.cancelWatch = () => {
-        resolve(null);
+        resolve(undefined);
         controller.abort();
       };
     });
@@ -184,27 +196,30 @@ export class Sync {
 
   async pull(wait) {
     const record = wait ? await this.watch() : await this.read();
-    if (!record) return;
+    if (record === undefined) return false;
+    if (!record || record.version === this.version) return true;
     const { data, version } = record;
-    this.merge(unseal(data, this.access.secret));
+    this.merge(unseal(decode(data), this.access.secret));
     this.version = version;
+    return true;
   }
 
   async sync() {
     this.timer = null;
     this.busy = true;
     this.writing = this.dirty;
+    const watch = !this.probing && this.retry === 1000;
+    this.probing = false;
     let delay = 0;
+    let confirmed = true;
     try {
       if (this.writing) {
         this.dirty = false;
         this.immediate = false;
         await this.push();
-      } else {
-        await this.pull(true);
-      }
+      } else confirmed = await this.pull(watch);
       this.retry = 1000;
-      this.status(this.dirty ? "saving" : "saved");
+      if (confirmed && navigator.onLine) this.status(this.dirty ? "saving" : "saved");
     } catch (error) {
       if (this.writing) this.dirty = true;
       if (error instanceof RangeError) {

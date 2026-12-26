@@ -21,6 +21,7 @@
       <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M5 11H4a1 1 0 0 0-1 1v7a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a1 1 0 0 0-1-1h-1"/></symbol>
       <symbol id="i-copy" viewBox="0 0 24 24"><path d="M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Zm5-3v-.5A2 2 0 0 0 13 2.5H5A2.5 2.5 0 0 0 2.5 5v8a2 2 0 0 0 2 2H5"/></symbol>
       <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Zm7 0a3 3 0 1 0 6 0 3 3 0 1 0-6 0"/></symbol>
+      <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/></symbol>
       <symbol id="i-pencil" viewBox="0 0 24 24"><path d="m3 21 5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L4 16ZM15 5l4 4"/></symbol>
       <symbol id="i-lock" viewBox="0 0 24 24"><path d="M7 10h10q2 0 2 2v7q0 2-2 2H7q-2 0-2-2v-7q0-2 2-2ZM8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></symbol>
       <symbol id="i-undo" viewBox="0 0 24 24"><path d="M4 8h10a6 6 0 0 1 0 12M9 3 4 8l5 5"/></symbol>
@@ -65,7 +66,18 @@
       <section id="document" hidden aria-label="Outline">
         <div class="heading">
           <h1><textarea id="title" rows="1" placeholder="Untitled outline" aria-label="Outline title" dir="auto"></textarea></h1>
-          <div class="meta"><span id="mode"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg> Read only</span><span id="nodes"></span><span id="words"></span></div>
+          <div class="meta">
+            <span id="mode"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg> Read only</span>
+            <span id="nodes"></span><span id="words"></span>
+            <span id="connection" role="status">Connecting…</span>
+            <button id="account" aria-haspopup="dialog" aria-controls="profile">
+              <svg class="icon" aria-hidden="true"><use href="#i-person"/></svg><bdi>Sign in</bdi>
+            </button>
+          </div>
+          <div class="people">
+            <button id="participants" aria-haspopup="dialog" aria-controls="roster">Participants</button>
+            <div id="contributors" role="group" aria-label="Contributors"></div>
+          </div>
         </div>
         <div class="toolbar" role="group" aria-label="Outline tools">
           <div id="selection" hidden>
@@ -100,6 +112,7 @@
         </div>
         <div class="menu" id="options" popover>
           <button id="download-md"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> Download Markdown</button>
+          <button id="download-wiki"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> Download MediaWiki</button>
           <button class="help"><svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg> Keyboard shortcuts</button>
         </div>
         <div id="search-bar" hidden>
@@ -155,9 +168,14 @@
       </div>
       <div class="version-info">
         <div role="status"><strong id="change"></strong><p id="when"></p></div>
-        <button id="download-version" class="button" aria-label="Download this version as Markdown">
-          <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Download</span>
-        </button>
+        <div class="version-downloads">
+          <button id="download-version" class="button" aria-label="Download this version as Markdown">
+            <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Markdown
+          </button>
+          <button id="download-version-wiki" class="button" aria-label="Download this version as MediaWiki">
+            <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>MediaWiki
+          </button>
+        </div>
       </div>
       <section id="snapshot" tabindex="0" aria-label="Version preview">
         <h3 dir="auto"></h3>
@@ -165,10 +183,39 @@
         <p>This outline is empty.</p>
       </section>
     </dialog>
+    <dialog id="roster" aria-labelledby="roster-title">
+      <button class="close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      <h2 id="roster-title">Participants</h2>
+      <p>Colors follow each person’s first edit. Names can repeat, so compare IDs to tell people apart.</p>
+      <ul></ul>
+      <p>Read-only viewers stay anonymous. Text without a verified author has no color.</p>
+    </dialog>
+    <dialog id="profile" aria-labelledby="profile-title">
+      <button class="close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      <h2 id="profile-title">Outliner account</h2>
+      <div id="sign-in">
+        <p>Use a passkey to keep your identity across devices. Signing in links your account to the anonymous edits you made here in this browser.</p>
+        <button id="login" class="button primary">Sign in with a passkey</button>
+        <h3>Create an account</h3>
+      </div>
+      <form>
+        <label for="name">Display name <span>Optional</span></label>
+        <input id="name" autocomplete="nickname" dir="auto"/>
+        <div>
+          <button id="register" class="button">Create a passkey</button>
+          <button id="rename" class="button primary" hidden>Save name</button>
+          <button id="logout" type="button" class="button" hidden>Sign out</button>
+        </div>
+      </form>
+      <p id="account-error" role="alert"></p>
+      <p>cc.me stores your account and display name. Anyone with a link can see your name on your edits. Keep your links. They still control who can read or edit this outline.</p>
+    </dialog>
     <dialog id="privacy-details" aria-labelledby="privacy-title">
       <button class="close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
       <h2 id="privacy-title">Outline privacy</h2>
       <p>Your browser encrypts the title, nodes and edit history before saving. Anyone with either link can decrypt them, including earlier versions of deleted text.</p>
+      <p>Both links show current editors, authorship and live cursors. Read-only viewers are counted anonymously. Cursor positions are encrypted and never saved in history.</p>
+      <p>Guests have a separate ID for each outline in this browser. If you sign in, cc.me stores your account and optional name. Your account ID and name can identify you across outlines you contribute to.</p>
       <p>The decryption key after <code>#</code> stays in your browser. The edit link also lets you sign changes. Keep it private unless you want someone else to edit.</p>
       <p>cc.me sees a public document ID, encrypted data size and request times. The homepage shows only aggregate counts of active outlines, new outlines and updates.</p>
       <p>External images load automatically. Image hosts can see your IP address and the requested image URL. Your browser sends no referrer.</p>

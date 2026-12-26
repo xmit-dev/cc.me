@@ -1,5 +1,7 @@
 import { VersionVector } from "./loro-1.21.3/loro.js";
 import { renderMarkdown } from "./markdown.js";
+import { identityChange } from "./identity.js";
+import { highlight } from "./contributors.js";
 
 const $ = selector => document.querySelector(selector);
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
@@ -13,6 +15,7 @@ function versions(doc) {
   const vv = new VersionVector();
   for (const change of changes) {
     vv.setEnd({ peer: change.peer, counter: change.counter + change.length });
+    if (change.message === identityChange) continue;
     result.push({
       frontiers: doc.vvToFrontiers(vv),
       timestamp: change.timestamp,
@@ -23,22 +26,25 @@ function versions(doc) {
   return result;
 }
 
-function preview(items) {
+function preview(items, tree, contributors) {
   const list = document.createElement("ul");
   for (const item of items) {
     const li = document.createElement("li");
     const content = document.createElement("div");
     content.dir = "auto";
     content.className = "content";
-    content.append(renderMarkdown(item.meta.text || ""));
+    const text = tree.getNodeByID(item.id).data.get("text");
+    const source = item.meta.text || "";
+    content.append(renderMarkdown(source));
+    highlight(content, source, contributors.runs(text), contributors);
     li.append(content);
-    if (item.children.length) li.append(preview(item.children));
+    if (item.children.length) li.append(preview(item.children, tree, contributors));
     list.append(li);
   }
   return list;
 }
 
-export function showHistory(doc, download) {
+export function showHistory(doc, download, contributors) {
   // Checkout only on a private copy. The live document keeps receiving edits.
   const copy = doc.fork();
   const revisions = versions(copy);
@@ -63,10 +69,12 @@ export function showHistory(doc, download) {
     $("#earlier").disabled = index === 0;
     $("#later").disabled = index === last;
     $("#snapshot h3").textContent = name;
-    $("#snapshot > ul").replaceWith(preview(items));
+    highlight($("#snapshot h3"), copy.getText("title").toString(), contributors.runs(copy.getText("title")), contributors);
+    $("#snapshot > ul").replaceWith(preview(items, copy.getTree("outline"), contributors));
     $("#snapshot > p").hidden = items.length > 0;
     $("#snapshot").scrollTop = 0;
     $("#download-version").onclick = () => download(name, items);
+    $("#download-version-wiki").onclick = () => download(name, items, true);
   }
 
   slider.oninput = () => show(slider.valueAsNumber);
@@ -77,6 +85,7 @@ export function showHistory(doc, download) {
     $("#snapshot > ul").replaceChildren();
     $("#snapshot h3").textContent = "";
     slider.oninput = $("#earlier").onclick = $("#later").onclick = $("#download-version").onclick = null;
+    $("#download-version-wiki").onclick = null;
     dialog.onclose = null;
   };
   show(last);

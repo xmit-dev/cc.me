@@ -971,3 +971,170 @@ test("only labeled code fences are highlighted in the live outline and history",
   await page.locator(content).click();
   assert.equal(await page.inputValue(editor), lines.join("\n\n"));
 });
+
+test("only edits earn colors, and verified authors follow text across tabs, splits and joins", options, async t => {
+  const open = await fixture(t);
+  const a = await open(url);
+  const { edit, view } = await links(a);
+  const reader = await open(view);
+  const b = await open(edit);
+  const writers = "#contributors [data-author]";
+  const authors = page => page.locator(writers).evaluateAll(els =>
+    els.map(el => [el.dataset.author, Number(el.style.getPropertyValue("--hue"))]));
+  const marks = () => reader.locator("#tree .content mark").evaluateAll(els =>
+    els.map(el => [el.textContent, el.dataset.author]));
+  assert.deepEqual(await authors(a), []);
+  await b.fill("#title", "From B");
+  await b.keyboard.press("Enter");
+  await b.fill(editor, "Blue 🐧 train");
+  await b.keyboard.press("Escape");
+  await saved(b);
+  await reader.waitForSelector("#tree mark");
+  const [[first, hue]] = await authors(reader);
+  assert.equal(hue, 0);
+  assert.equal(await reader.getAttribute("h1 mark", "data-author"), first);
+  await a.click(content);
+  await a.keyboard.press("Home");
+  await a.keyboard.insertText("Fast ");
+  await reader.getByText("Fast Blue 🐧 train", { exact: true }).waitFor();
+  const [, [second, opposite]] = await authors(reader);
+  assert.notEqual(first, second);
+  assert.equal(opposite, 180);
+  assert.deepEqual(await marks(), [["Fast ", second], ["Blue 🐧 train", first]]);
+  await reader.waitForSelector('.remote-cursor[data-offset="5"]');
+  await a.keyboard.press("ArrowRight");
+  await reader.waitForSelector('.remote-cursor[data-offset="6"]');
+  await a.keyboard.press("ArrowLeft");
+  await a.keyboard.press("Enter");
+  await reader.locator(content).nth(1).waitFor();
+  assert.deepEqual(await marks(), [["Fast ", second], ["Blue 🐧 train", first]]);
+  await a.keyboard.press("Backspace");
+  await reader.locator(content).nth(1).waitFor({ state: "detached" });
+  assert.deepEqual(await marks(), [["Fast ", second], ["Blue 🐧 train", first]]);
+  await a.keyboard.press("Escape");
+  await reader.locator(".remote-cursor").waitFor({ state: "detached" });
+  await saved(a);
+  await a.reload();
+  await a.waitForSelector(content);
+  await a.click("#add");
+  await a.fill(editor, "Still here");
+  await saved(a);
+  await reader.getByText("Still here", { exact: true }).waitFor();
+  assert.deepEqual(await authors(reader), [[first, 0], [second, 180]]);
+  assert.deepEqual((await marks()).at(-1), ["Still here", second]);
+
+  // At every step the next hue maximizes its minimum distance to the rest.
+  const hues = await a.evaluate(async () => {
+    const { hue } = await import("/outline/contributors.js");
+    return Array.from({ length: 32 }, (_, i) => hue(i));
+  });
+  assert.deepEqual(hues.slice(0, 4), [0, 180, 90, 270]);
+  for (let i = 1; i < hues.length; i++) {
+    const circle = [...hues.slice(0, i).sort((a, b) => a - b), 360];
+    const gap = Math.max(...circle.slice(1).map((h, j) => h - circle[j]));
+    assert.equal(Math.min(...circle.map(h => Math.abs(h - hues[i]))), gap / 2);
+  }
+});
+
+test("a lost connection clears presence and pending edits save after reconnect", options, async t => {
+  const open = await fixture(t);
+  const a = await open(url);
+  await a.fill("#title", "Online");
+  const b = await open((await links(a)).edit);
+  await b.waitForSelector('#connection[data-state="online"]');
+  await a.focus("#title");
+  await b.waitForSelector("h1 .remote-cursor");
+  await b.context().setOffline(true);
+  await b.waitForSelector('#connection[data-state="offline"]');
+  assert.equal(await b.locator(".remote-cursor").count(), 0);
+  await b.fill("#title", "Back online");
+  await b.waitForSelector('#status[data-state="unsaved"]');
+  await b.context().setOffline(false);
+  await b.waitForSelector('#connection[data-state="online"]');
+  await saved(b);
+  await a.waitForFunction(() => document.querySelector("#title").value === "Back online");
+  await a.waitForSelector("h1 .remote-cursor");
+});
+
+test("authorship requires an intact signature scoped to this outline and these edits", options, async t => {
+  const page = await (await fixture(t))(url);
+  const result = await page.evaluate(async () => {
+    const { LoroDoc } = await import("/outline/loro-1.21.3/loro.js");
+    const { Contributors } = await import("/outline/contributors.js");
+    const make = (doc, id) => {
+      const contributors = new Contributors(doc, { access: { id }, editable: true });
+      contributors.identify(null);
+      return contributors;
+    };
+    const doc = new LoroDoc();
+    const author = make(doc, "test-one");
+    doc.getText("title").insert(0, "Original");
+    doc.commit();
+    author.contributed();
+    author.flush();
+    const original = doc.export({ mode: "snapshot" });
+    const check = (id, tamper) => {
+      const copy = LoroDoc.fromSnapshot(original);
+      if (tamper) {
+        const proofs = copy.getMap("proofs");
+        const [address, proof] = Object.entries(proofs.toJSON())[0];
+        proof[4] = "invalid";
+        proofs.set(address, proof);
+        copy.commit();
+      }
+      return make(copy, id).people.has(author.id);
+    };
+    const update = author.signPresence({ session: "1", caret: null });
+    const recipient = make(LoroDoc.fromSnapshot(original), "test-one");
+    return [check("test-one"), check("test-two"), check("test-one", true),
+      recipient.verifyPresence(update)?.id === author.id, !!recipient.verifyPresence(update)];
+  });
+  assert.deepEqual(result, [true, false, false, true, false]);
+});
+
+test("a silent cursor relay times out independently of healthy saves", options, async t => {
+  const page = await (await fixture(t))(url);
+  await saved(page);
+  await page.clock.install();
+  await page.routeWebSocket("**/outline/presence/*", ws => {
+    const server = ws.connectToServer();
+    // Simulate a TCP connection which neither closes nor delivers heartbeats.
+    server.onMessage(data => {
+      if (typeof data === "string" && !data.startsWith("{")) ws.send(data);
+    });
+  });
+  await page.reload();
+  await page.waitForSelector('#connection[data-state="online"]');
+  await page.clock.fastForward(14500);
+  await page.waitForSelector('#connection[data-state="limited"]');
+  await page.fill("#title", "Still saving");
+  await saved(page);
+  await page.waitForSelector('#connection[data-state="online"]');
+});
+
+test("formatting and undo preserve another contributor's words", options, async t => {
+  const open = await fixture(t);
+  const a = await open(url);
+  await a.click("#add");
+  await a.fill(editor, "Original");
+  const { edit, view } = await links(a);
+  const reader = await open(view);
+  const b = await open(edit);
+  const original = await reader.getAttribute("#tree mark", "data-author");
+  await b.click(content);
+  await b.keyboard.press("Control+a");
+  await b.keyboard.press("Control+b");
+  await saved(b);
+  await reader.waitForSelector("#tree strong mark");
+  assert.equal(await reader.getAttribute("#tree strong mark", "data-author"), original);
+  await b.keyboard.press("Escape");
+  await b.click(content);
+  await b.keyboard.press("Control+a");
+  await b.keyboard.insertText("Replacement");
+  await saved(b);
+  await reader.getByText("Replacement", { exact: true }).waitFor();
+  await b.keyboard.press("Control+z");
+  await saved(b);
+  await reader.waitForSelector("#tree strong mark");
+  assert.equal(await reader.getAttribute("#tree strong mark", "data-author"), original);
+});

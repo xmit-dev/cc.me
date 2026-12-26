@@ -329,7 +329,7 @@ fn upgrade(
         })
 }
 
-fn same_origin(headers: &HeaderMap) -> bool {
+pub(super) fn same_origin(headers: &HeaderMap) -> bool {
     let origin = headers
         .get(header::ORIGIN)
         .and_then(|value| value.to_str().ok())
@@ -345,7 +345,7 @@ fn same_origin(headers: &HeaderMap) -> bool {
             .is_ok_and(|expected| expected.origin() == origin.origin())
 }
 
-async fn send(socket: &mut WebSocket, message: Message) -> bool {
+pub(super) async fn send(socket: &mut WebSocket, message: Message) -> bool {
     matches!(
         timeout(Duration::from_secs(5), socket.send(message)).await,
         Ok(Ok(()))

@@ -1,6 +1,8 @@
 //! Clients merge Loro state. The gateway verifies signed changes and Flower
 //! stores the latest sealed snapshot and counts successful writes atomically.
+mod account;
 mod assets;
+mod presence;
 
 use super::{AppError, AppResult, decode_public_key, wait_for_change};
 use std::time::Duration;
@@ -37,7 +39,9 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>(db: Store) -> Router<S> {
             },
         ))
         .route("/outline/activity", get(activity))
-        .with_state(db)
+        .merge(account::routes(db.clone()))
+        .with_state(db.clone())
+        .merge(presence::routes(db))
         .merge(assets::routes())
 }
 

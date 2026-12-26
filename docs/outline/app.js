@@ -4,6 +4,10 @@ import { showHistory } from "./history.js";
 import { filterSuffix, linkTags, setupSearch } from "./search.js";
 import { readNodes, setupSelection } from "./selection.js";
 import { Sync } from "./sync.js";
+import { setupAccount } from "./account.js";
+import { Contributors, highlight } from "./contributors.js";
+import { setupPresence } from "./presence.js";
+import { mediaWiki } from "./mediawiki.js";
 
 const $ = selector => document.querySelector(selector);
 const list = $("#tree");
@@ -16,11 +20,33 @@ editor.rows = 1;
 editor.dir = "auto";
 editor.placeholder = "Write in Markdown…";
 editor.setAttribute("aria-label", "Node Markdown");
+const field = document.createElement("div");
+field.className = "source";
+field.append(editor);
+for (const input of [title, editor]) {
+  const mirror = document.createElement("div");
+  mirror.className = "mirror";
+  mirror.dir = "auto";
+  mirror.ariaHidden = "true";
+  input.before(mirror);
+}
 
-let doc, tree, heading, sync, undo, selection;
+let doc, tree, heading, sync, undo, selection, contributors, presence;
 let active, current, lastInput;
 const rows = new Map();
 const folded = new Set();
+let connected;
+
+function connection(live) {
+  if (live === false && connected !== false) sync.check();
+  connected = live;
+  const state = $("#status").dataset.state;
+  const indicator = $("#connection");
+  const offline = !navigator.onLine || state === "offline" || state === "unsaved";
+  indicator.dataset.state = offline ? "offline" : live ? "online" : live === false ? "limited" : "connecting";
+  indicator.textContent = offline ? "Offline" : live ? "Connected" : live === false ? "Cursors disconnected" : "Connecting…";
+  if (!live) contributors?.counts({ connections: 0 });
+}
 
 function status(state) {
   const box = $("#status");
@@ -30,6 +56,7 @@ function status(state) {
   };
   box.hidden = false;
   box.dataset.state = state;
+  connection(connected);
   box.querySelector("span").textContent = label[state];
   $("#notice").textContent = {
     unsaved: "Couldn’t save. Keep this tab open while we reconnect.",
@@ -43,7 +70,9 @@ function status(state) {
 
 function create(source = "", parent, index) {
   const node = tree.createNode(parent, index);
-  node.data.setContainer("text", new LoroText()).update(source);
+  const target = node.data.setContainer("text", new LoroText());
+  if (typeof source === "string") contributors.update(target, source);
+  else contributors.transfer(target, source);
   folded.delete(parent);
   return node.id;
 }
@@ -56,10 +85,25 @@ async function start() {
   heading = doc.getText("title");
   sync = new Sync(doc, merge, status);
   selection = setupSelection({ list, rows, visible, focusPreview, editable: sync.editable, removeNodes });
+  let initial;
+  await setupAccount((...identity) => {
+    if (!contributors) { initial = identity; return; }
+    contributors.identify(...identity);
+    render();
+  });
   const blank = !sync.access;
   if (blank) sync.changed();
   else await sync.open();
-  if (sync.editable) undo = new UndoManager(doc, { mergeInterval: 0, excludeOriginPrefixes: ["merge-tasks"] });
+  contributors = new Contributors(doc, sync);
+  await contributors.preload();
+  contributors.identify(...initial);
+  if (sync.version) sync.schedule(0);
+  sync.beforeSnapshot = () => contributors.flush();
+  if (sync.editable) undo = new UndoManager(doc, {
+    mergeInterval: 0, excludeOriginPrefixes: ["merge-tasks", "contributors"],
+    onPop: (_, __, range) => { contributors.undone = range; },
+  });
+  presence = setupPresence({ doc, access: sync.access, contributors, rows, title, editor, text, heading, active: () => active, connection });
   title.readOnly = !sync.editable;
   $("#mode").hidden = sync.editable;
   $("#editing").hidden = $("#add").hidden = !sync.editable;
@@ -87,11 +131,22 @@ document.fonts.ready.then(resizeFields);
 function node(id) { return tree.getNodeByID(id); }
 function text(id) { return node(id).data.get("text"); }
 
+function mirror(input, source) {
+  const layer = input.previousElementSibling;
+  const value = source.toString();
+  layer.textContent = value;
+  highlight(layer, value, contributors.runs(source), contributors);
+  if (!value || value.endsWith("\n")) layer.append("\u200b");
+  presence?.update();
+}
+
 function preview(li, source) {
-  if (li.source === source) return;
+  if (li.source === source && li.revision === contributors.revision) return;
+  li.revision = contributors.revision;
   li.source = source;
   const content = renderMarkdown(source, sync.editable);
   li.tags = linkTags(content, query.value);
+  highlight(content, source, contributors.runs(text(li.dataset.id)), contributors);
   li.querySelector(".content").replaceChildren(content);
 }
 
@@ -153,6 +208,7 @@ function stats() {
 function render() {
   const value = heading.toString();
   if (value !== title.value) title.value = value;
+  mirror(title, heading);
   const seen = new Set();
   let open = false, parents = false;
   function reconcile(ul, items) {
@@ -187,6 +243,7 @@ function render() {
     $("#actions").hidePopover();
   }
   if (active && !seen.has(active)) finish();
+  if (active) mirror(editor, text(active));
   const fold = $("#fold-all");
   fold.disabled = !parents;
   fold.ariaLabel = fold.title = open ? "Collapse all" : "Expand all";
@@ -223,7 +280,10 @@ function merge(snapshot) {
   const id = active;
   const direction = input?.selectionDirection;
   const cursors = input && [input.selectionStart, input.selectionEnd].map(i => source.getCursor(i));
+  contributors.flush();
   doc.import(snapshot);
+  contributors.reset();
+  contributors.refresh();
   if (sync.dirty) mergeTasks();
   // A collaborator can move the line being edited under a folded parent.
   // Unfold its new path before touching the DOM, so the editor stays visible.
@@ -243,10 +303,15 @@ function save(input, message = input === "title" ? "Edited title" : "Edited node
   undo.setMergeInterval(typing ? 650 : 0);
   doc.setChangeMergeInterval(typing ? 2 : -1);
   lastInput = input;
+  const changed = doc.getPendingTxnLength() > 0;
   doc.commit({ message });
+  if (changed) contributors.contributed();
   sync.changed({ immediate: !input });
-  if (input) stats();
-  else render();
+  if (input) {
+    if (input === "title") mirror(title, heading);
+    else mirror(editor, text(input));
+    stats();
+  } else render();
 }
 
 function edit(id, start, end = start, direction) {
@@ -257,12 +322,13 @@ function edit(id, start, end = start, direction) {
     const row = rows.get(id).firstElementChild;
     const content = row.querySelector(".content");
     content.hidden = true;
-    content.after(editor);
+    content.after(field);
     row.classList.add("editing");
     active = current = id;
   }
   const source = text(id).toString();
   if (source !== editor.value) editor.value = source;
+  mirror(editor, text(id));
   resize(editor);
   editor.focus({ preventScroll: true });
   editor.setSelectionRange(start ?? source.length, end ?? source.length, direction);
@@ -274,8 +340,9 @@ function finish() {
   const id = active;
   active = null;
   lastInput = null;
-  editor.parentElement?.classList.remove("editing");
-  editor.remove();
+  field.parentElement?.classList.remove("editing");
+  field.remove();
+  presence.update();
   const li = rows.get(id);
   if (!li) return;
   li.querySelector(".content").hidden = false;
@@ -291,12 +358,12 @@ function focusPreview(id) {
 editor.onblur = finish;
 editor.oninput = event => {
   expandTasks(editor, event, active);
-  text(active).update(editor.value);
+  contributors.update(text(active), editor.value, editor.selectionEnd);
   resize(editor);
   save(active);
 };
 title.oninput = () => {
-  heading.update(title.value);
+  contributors.update(heading, title.value, title.selectionEnd);
   resize(title);
   save("title");
 };
@@ -355,7 +422,7 @@ document.addEventListener("paste", event => {
   // Reuse a blank insertion line, but never overwrite an existing branch.
   if (blank) {
     const first = items.shift();
-    text(id).update(first.meta.text);
+    contributors.update(text(id), first.meta.text);
     insert(first.children, id);
   }
   const last = insert(items, target?.item.parent ?? undefined, index) || id;
@@ -462,8 +529,11 @@ function historyStep(redo) {
   const titleFocused = document.activeElement === title;
   const offset = editor.selectionStart;
   finish();
+  const before = contributors.end();
   if (redo ? undo.redo() : undo.undo()) {
     lastInput = null;
+    contributors.restore(before);
+    contributors.contributed();
     sync.changed();
     render();
   }
@@ -502,6 +572,9 @@ function format(action) {
   if (action === "task") editor.value = replacement;
   else if (replacement !== undefined) editor.setRangeText(replacement);
   editor.setSelectionRange(from, to);
+  // A formatting command can edit both delimiters around another author's words.
+  // Loro's multi-part diff keeps the enclosed insertions and their attribution.
+  text(active).update(editor.value);
   editor.oninput();
 }
 
@@ -565,8 +638,9 @@ editor.onkeydown = event => {
     else {
       const firstChild = current.children.length && !folded.has(id);
       const above = start === 0 && end === 0 && value;
-      const tail = value.slice(end);
-      if (!above) text(id).update(value.slice(0, start));
+      const source = text(id);
+      const tail = contributors.runs(source, end);
+      if (!above && start < source.length) source.delete(start, source.length - start);
       const newId = above ? create("", current.parent ?? undefined, current.index)
         : firstChild ? create(tail, id, 0) : create(tail, current.parent ?? undefined, current.index + 1);
       save(null, "Added node");
@@ -588,7 +662,7 @@ editor.onkeydown = event => {
     else if (previous) {
       const before = text(previous);
       const offset = before.length;
-      before.insert(offset, value);
+      contributors.transfer(before, contributors.runs(text(id)));
       remove(id);
       edit(previous, offset);
     }
@@ -611,17 +685,10 @@ editor.onkeydown = event => {
 };
 
 // Map a click in rendered text back to the Markdown, accounting for delimiters.
-function clickOffset(content, source, event) {
+function clickOffset(content, event) {
   const caret = document.caretPositionFromPoint?.(event.clientX, event.clientY);
-  if (!caret || !content.contains(caret.offsetNode)) return;
-  const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
-  let start = 0;
-  for (let part = walker.nextNode(); part; part = walker.nextNode()) {
-    const index = source.indexOf(part.data, start);
-    if (index < 0) continue;
-    if (part === caret.offsetNode) return index + caret.offset;
-    start = index + part.length;
-  }
+  if (!caret || !content.contains(caret.offsetNode) || caret.offsetNode.sourceOffset == null) return;
+  return caret.offsetNode.sourceOffset + caret.offset;
 }
 
 list.onclick = event => {
@@ -643,13 +710,13 @@ list.onclick = event => {
   }
   if (target.closest("a, input, button, textarea") || !window.getSelection().isCollapsed) return;
   const content = target.closest(".content");
-  if (content) edit(id, clickOffset(content, li.source, event));
+  if (content) edit(id, clickOffset(content, event));
 };
 list.onchange = event => {
   const box = event.target;
   if (!sync.editable || !box.matches("[data-task]")) return;
   const source = text(box.closest(".branch").dataset.id);
-  source.update(toggleTask(source.toString(), box.dataset.task));
+  contributors.update(source, toggleTask(source.toString(), box.dataset.task));
   save(null, box.checked ? "Checked task" : "Unchecked task");
 };
 list.onkeydown = event => {
@@ -691,7 +758,7 @@ for (const menu of document.querySelectorAll(".menu")) {
     if (event.newState !== "open") return;
     const target = event.source || document.activeElement;
     const rect = target.getBoundingClientRect();
-    const height = menu.id === "actions" ? 282 : 94;
+    const height = menu.id === "actions" ? 282 : 132;
     menu.style.left = Math.max(4, Math.min(rect.left, innerWidth - 238)) + "px";
     menu.style.top = (rect.bottom + height < innerHeight ? rect.bottom : Math.max(4, rect.top - height)) + "px";
     if (menu.id !== "actions") return;
@@ -775,20 +842,21 @@ document.addEventListener("keydown", event => {
   event.preventDefault();
 });
 
-function download(name, items) {
-  const markdown = "# " + name + "\n\n" + (items.length ? outlineMarkdown(items) + "\n" : "");
+function download(name, items, wiki = false) {
+  const data = wiki ? mediaWiki(name, items) : "# " + name + "\n\n" + (items.length ? outlineMarkdown(items) + "\n" : "");
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([markdown], { type: "text/markdown" }));
-  a.download = name + ".md";
+  a.href = URL.createObjectURL(new Blob([data], { type: wiki ? "text/plain" : "text/markdown" }));
+  a.download = name + (wiki ? ".wiki" : ".md");
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-$("#history-button").onclick = () => showHistory(doc, download);
-$("#download-md").onclick = () => {
+$("#history-button").onclick = () => showHistory(doc, download, contributors);
+$("#download-md").onclick = $("#download-wiki").onclick = event => {
   $("#options").hidePopover();
-  download(title.value.trim() || "Untitled outline", tree.toJSON());
+  download(title.value.trim() || "Untitled outline", tree.toJSON(), event.currentTarget.id === "download-wiki");
 };
 $("#privacy").onclick = () => $("#privacy-details").showModal();
+$("#participants").onclick = () => $("#roster").showModal();
 $("#share").onclick = () => {
   const suffix = filterSuffix(query.value);
   $("#view-link").value = sync.access.view + suffix;

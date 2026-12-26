@@ -24,6 +24,26 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             get(|| async { crate::script(include_str!("../../docs/outline/app.js")) }),
         )
         .route(
+            "/outline/account.js",
+            get(|| async { crate::script(include_str!("../../docs/outline/account.js")) }),
+        )
+        .route(
+            "/outline/contributors.js",
+            get(|| async { crate::script(include_str!("../../docs/outline/contributors.js")) }),
+        )
+        .route(
+            "/outline/presence.js",
+            get(|| async { crate::script(include_str!("../../docs/outline/presence.js")) }),
+        )
+        .route(
+            "/outline/identity.js",
+            get(|| async { crate::script(include_str!("../../docs/outline/identity.js")) }),
+        )
+        .route(
+            "/outline/mediawiki.js",
+            get(|| async { crate::script(include_str!("../../docs/outline/mediawiki.js")) }),
+        )
+        .route(
             "/outline/history.js",
             get(|| async { crate::script(include_str!("../../docs/outline/history.js")) }),
         )
@@ -104,7 +124,7 @@ async fn page() -> impl IntoResponse {
             (header::REFERRER_POLICY, "no-referrer"),
             (
                 header::CONTENT_SECURITY_POLICY,
-                "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; img-src 'self' data: https: http:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+                "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; img-src 'self' data: https: http:; connect-src 'self' wss://cc.me; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
             ),
         ],
         Html(include_str!("../../docs/outline/index.html")),
