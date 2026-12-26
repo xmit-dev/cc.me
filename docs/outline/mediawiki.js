@@ -1,5 +1,5 @@
 import { marked } from "/rooms/vendor.js";
-import { taskMarkdown } from "./markdown.js";
+import { outlineText, taskMarkdown } from "./markdown.js";
 
 // Escape wiki markup in literal text, including templates and signatures.
 // Keep each node on one physical line so line breaks never end the list.
@@ -63,12 +63,14 @@ function render(tokens) {
   }).join("");
 }
 
-function node(source) {
+function node(source, level) {
   try {
     const tokens = marked.lexer(taskMarkdown(source), { gfm: true, breaks: true });
     const [list] = tokens;
-    // The outline bullet already supplies the list marker for a single task.
-    if (tokens.length === 1 && list.type === "list" && !list.ordered && list.items.length === 1 && list.items[0].task) {
+    // Drop a redundant outline marker or one added for bare task shorthand.
+    // An explicit list in a standalone block keeps its own marker.
+    if ((level || /^\[[ xX]?\]/.test(source)) && tokens.length === 1 &&
+        list.type === "list" && !list.ordered && list.items.length === 1 && list.items[0].task) {
       return render(list.items[0].tokens);
     }
     return render(tokens);
@@ -79,13 +81,11 @@ function node(source) {
 }
 
 export function mediaWiki(title, items) {
-  const lines = ["== " + literal(title) + " ==", ""];
-  function write(items, prefix) {
-    for (const item of items) {
-      lines.push(prefix + " " + node(item.meta.text || ""));
-      write(item.children, prefix + "*");
-    }
-  }
-  write(items, "*");
-  return lines.join("\n") + (items.length ? "\n" : "");
+  const body = outlineText(items, (text, level) => {
+    const value = node(text, level);
+    if (level) return "*".repeat(level) + " " + value;
+    // A literal tag such as #project must not start a numbered wiki list.
+    return value.replace(/^[*#:;=]/, c => "&#" + c.charCodeAt(0) + ";");
+  });
+  return "== " + literal(title) + " ==\n" + (items.length ? "\n" + body + "\n" : "");
 }

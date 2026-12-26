@@ -1,5 +1,5 @@
 import init, { LoroDoc, LoroText, UndoManager } from "./loro-1.21.3/loro.js";
-import { expandTasks, outlineMarkdown, renderMarkdown, toggleTask } from "./markdown.js";
+import { expandTasks, isParagraph, outlineMarkdown, renderMarkdown, toggleTask } from "./markdown.js";
 import { showHistory } from "./history.js";
 import { filterSuffix, linkTags, setupSearch } from "./search.js";
 import { readNodes, setupSelection } from "./selection.js";
@@ -68,8 +68,9 @@ function status(state) {
   $(".feedback").textContent = pending ? "Waiting for the first save…" : "";
 }
 
-function create(source = "", parent, index) {
+function create(source = "", parent, index, paragraph = false) {
   const node = tree.createNode(parent, index);
+  if (!parent && paragraph) node.data.set("plain", true);
   const target = node.data.setContainer("text", new LoroText());
   if (typeof source === "string") contributors.update(target, source);
   else contributors.transfer(target, source);
@@ -170,6 +171,9 @@ function branch(item) {
     }
   }
   const row = li.firstElementChild;
+  const paragraph = isParagraph(item);
+  li.classList.toggle("plain", paragraph);
+  li.role = paragraph ? "none" : null;
   const toggle = row.querySelector(".toggle");
   const count = row.querySelector(".count");
   const children = item.children.length;
@@ -381,7 +385,8 @@ function showPath(id) {
 function add(after, child = false) {
   showPath(after);
   const target = after && rows.get(after)?.item;
-  const id = child ? create("", after) : create("", target?.parent ?? undefined, target ? target.index + 1 : undefined);
+  const id = !target ? create() : child ? create("", after)
+    : create("", target.parent ?? undefined, target.index + 1, isParagraph(target));
   save(null, "Added node");
   edit(id);
 }
@@ -414,7 +419,7 @@ document.addEventListener("paste", event => {
   function insert(items, parent, index = 0) {
     let last;
     for (const item of items) {
-      last = create(item.meta.text, parent, index++);
+      last = create(item.meta.text, parent, index++, item.meta.plain === true);
       insert(item.children, last);
     }
     return last;
@@ -422,6 +427,10 @@ document.addEventListener("paste", event => {
   // Reuse a blank insertion line, but never overwrite an existing branch.
   if (blank) {
     const first = items.shift();
+    if (!target.item.parent && isParagraph(target.item) !== isParagraph(first)) {
+      if (isParagraph(first)) node(id).data.set("plain", true);
+      else node(id).data.delete("plain");
+    }
     contributors.update(text(id), first.meta.text);
     insert(first.children, id);
   }
@@ -458,19 +467,25 @@ function move(id, action) {
   const siblings = parent?.children() ?? tree.roots();
   const previous = siblings[current.index() - 1];
   const next = siblings[current.index() + 1];
-  if (action === "indent" && previous) {
+  const paragraph = isParagraph(rows.get(id).item);
+  if (action === "indent" && paragraph) {
+    current.data.delete("plain");
+  } else if (action === "outdent" && !parent && !paragraph) {
+    current.data.set("plain", true);
+  } else if (action === "indent" && previous) {
     current.move(previous);
     folded.delete(previous.id);
   } else if (action === "outdent" && parent) {
     // Keep the line under the caret in place, including between siblings.
     const following = siblings.slice(current.index() + 1);
     current.moveAfter(parent);
+    if (isParagraph(rows.get(parent.id).item)) current.data.set("plain", true);
     for (const sibling of following) sibling.move(current);
     if (following.length) folded.delete(id);
   } else if (action === "up" && previous) current.moveBefore(previous);
   else if (action === "down" && next) current.moveAfter(next);
   else return;
-  save(null, "Moved branch");
+  save(null, action === "outdent" ? "Outdented node" : action === "indent" ? "Indented node" : "Moved branch");
   edit(id, ...pos);
 }
 
@@ -636,13 +651,14 @@ editor.onkeydown = event => {
     const current = rows.get(id).item;
     if (!value && current.parent) move(id, "outdent");
     else {
-      const firstChild = current.children.length && !folded.has(id);
+      const paragraph = isParagraph(current);
+      const firstChild = !paragraph && current.children.length && !folded.has(id);
       const above = start === 0 && end === 0 && value;
       const source = text(id);
       const tail = contributors.runs(source, end);
       if (!above && start < source.length) source.delete(start, source.length - start);
-      const newId = above ? create("", current.parent ?? undefined, current.index)
-        : firstChild ? create(tail, id, 0) : create(tail, current.parent ?? undefined, current.index + 1);
+      const newId = above ? create("", current.parent ?? undefined, current.index, paragraph)
+        : firstChild ? create(tail, id, 0) : create(tail, current.parent ?? undefined, current.index + 1, paragraph);
       save(null, "Added node");
       edit(newId, 0);
     }
@@ -765,8 +781,13 @@ for (const menu of document.querySelectorAll(".menu")) {
     const li = target.closest(".branch");
     if (!li) return;
     current = li.dataset.id;
-    menu.querySelector('[data-action="outdent"]').disabled = !li.item.parent;
-    menu.querySelector('[data-action="indent"]').disabled = !li.previousElementSibling;
+    const outdent = menu.querySelector('[data-action="outdent"]');
+    const indent = menu.querySelector('[data-action="indent"]');
+    const paragraph = isParagraph(li.item);
+    outdent.disabled = paragraph;
+    indent.disabled = !paragraph && !li.previousElementSibling;
+    outdent.querySelector("span").textContent = !li.item.parent && !paragraph ? "Remove bullet" : "Outdent";
+    indent.querySelector("span").textContent = paragraph ? "Add bullet" : "Indent";
     menu.querySelector('[data-action="up"]').disabled = !li.previousElementSibling;
     menu.querySelector('[data-action="down"]').disabled = !li.nextElementSibling;
   });
@@ -808,6 +829,7 @@ list.ondrop = event => {
     source.move(target);
     folded.delete(target.id);
   }
+  if (source.parent() && isParagraph(drag.item)) source.data.delete("plain");
   save(null, "Moved branch");
 };
 list.ondragend = () => {

@@ -142,7 +142,11 @@ export function setupSelection({ list, rows, visible, focusPreview, editable, re
     for (const li of ul.children) {
       const id = li.dataset.id;
       const children = ids.has(id) ? [] : items;
-      if (ids.has(id)) items.push({ id, meta: { text: li.source }, children });
+      if (ids.has(id)) {
+        const meta = { text: li.source };
+        if (li.classList.contains("plain")) meta.plain = true;
+        items.push({ id, meta, children });
+      }
       branches(li.lastElementChild, children);
     }
     return items;
@@ -159,7 +163,7 @@ export function setupSelection({ list, rows, visible, focusPreview, editable, re
     if (!ids.size || event.defaultPrevented || !event.clipboardData || !window.getSelection().isCollapsed) return;
     const items = branches();
     event.clipboardData.setData("text/plain", outlineMarkdown(items));
-    event.clipboardData.setData(type, JSON.stringify(items, ["meta", "text", "children"]));
+    event.clipboardData.setData(type, JSON.stringify(items, ["meta", "text", "plain", "children"]));
     event.preventDefault();
     copied = true;
     copy.querySelector("span").textContent = "Copied";

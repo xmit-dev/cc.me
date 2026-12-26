@@ -729,6 +729,84 @@ test("Tab and Shift+Tab keep the current line and caret across editing and previ
   }
 });
 
+test("level zero keeps the node, caret, author and paragraph breaks across views and history", options, async t => {
+  const open = await fixture(t);
+  const page = await open(url, { permissions: ["clipboard-read"] });
+  const reader = await open((await links(page)).view);
+  const press = key => page.keyboard.press(key);
+  const plain = "#tree > li.plain";
+  await page.click("#add");
+  await page.fill(editor, "Opening text");
+  const before = await reader.waitForSelector("#tree mark");
+  const author = await before.getAttribute("data-author");
+  const id = await page.getAttribute("#tree > li", "data-id");
+  await page.locator(editor).evaluate(el => el.setSelectionRange(3, 7, "backward"));
+  const left = (await page.locator(editor).boundingBox()).x;
+  await press("Shift+Tab");
+  assert.ok((await page.locator(editor).boundingBox()).x < left - 30);
+  assert.deepEqual(await page.locator(editor + ":focus").evaluate(el =>
+    [el.selectionStart, el.selectionEnd, el.selectionDirection]), [3, 7, "backward"]);
+  await reader.waitForSelector(plain);
+  assert.equal(await reader.getAttribute(plain, "data-id"), id);
+  assert.equal(await reader.getAttribute(plain + " mark", "data-author"), author);
+  await press("Tab");
+  assert.equal(await page.locator(plain).count(), 0);
+  await press("Control+z");
+  assert.equal(await page.locator(plain).count(), 1);
+  await press("End");
+  await press("Enter");
+  await page.fill(editor, "Next paragraph");
+  await press("Enter");
+  await page.fill(editor, "List item");
+  assert.equal(await page.locator(plain).count(), 3);
+  await press("Tab");
+  await press("Escape");
+  await saved(page);
+  await page.reload();
+  await page.waitForSelector(plain);
+  assert.equal(await page.locator(plain).count(), 2);
+  await page.locator(content).last().focus();
+  await press("Control+a");
+  await press("Control+c");
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "Opening text\n\nNext paragraph\n\n- List item");
+  await page.click("#add");
+  await press("Control+v");
+  assert.equal(await page.locator(plain).count(), 4);
+  assert.equal(await page.locator("#tree > li").count(), 6);
+  await page.click("#history-button");
+  assert.equal(await page.locator("#snapshot > ul > .plain").count(), 4);
+  await page.click("#earlier");
+  assert.equal(await page.locator("#snapshot > ul > .plain").count(), 2);
+});
+
+test("paragraph menu actions, children and folding work on a narrow screen", options, async t => {
+  const page = await (await fixture(t))(url, { viewport: { width: 360, height: 720 }, hasTouch: true });
+  await page.click("#add");
+  await page.fill(editor, "Paragraph");
+  await page.keyboard.press("Escape");
+  const handle = page.locator(".bullet").first();
+  await handle.tap();
+  await page.getByRole("button", { name: "Remove bullet" }).tap();
+  await page.keyboard.press("Escape");
+  await handle.tap();
+  await page.getByRole("button", { name: "Add child" }).tap();
+  await page.fill(editor, "First item");
+  await page.keyboard.press("Escape");
+  const child = page.locator("#tree > .plain > ul > .branch");
+  assert.ok(await child.isVisible());
+  await page.click("#fold-all");
+  assert.equal(await child.isVisible(), false);
+  await page.click("#fold-all");
+  await child.locator(".content").click();
+  await page.click('#editing [data-action="outdent"]');
+  assert.equal(await page.locator("#tree > .plain").count(), 2);
+  await page.keyboard.press("Escape");
+  await handle.tap();
+  await page.getByRole("button", { name: "Add bullet" }).tap();
+  assert.equal(await page.locator("#tree > .plain").count(), 1);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
+
 test("a remote indent opens the folded path and keeps the editor focused", options, async t => {
   const open = await fixture(t);
   const a = await open(url);

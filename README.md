@@ -44,10 +44,16 @@ Type `[]` at the start of a line to insert `[ ] `, or type `[x] ` for a
 completed task. Click the checkbox in the preview to toggle it for everyone.
 Standard GFM task lists work too.
 
-Enter splits a node. Tab and Shift+Tab indent and outdent. Outdenting preserves
-line order by nesting following siblings under the outdented node. Delete or
-Backspace removes a blank node and promotes its children. Drag a bullet to
-move a branch or click it for more controls. Alt+↑/↓ moves branches and
+Enter splits a node. Tab and Shift+Tab indent and outdent. Press Shift+Tab
+on a top-level bullet or choose **Remove bullet** from its menu to make a
+level 0 paragraph. Enter continues with another paragraph. Tab or **Add
+bullet** restores a first-level bullet. Paragraphs support Markdown and
+can have children, which start a list at level 1. Use the **⋯** at the
+right edge of a paragraph to open its menu or drag it.
+
+Outdenting a nested node preserves line order by nesting following siblings
+under it. Delete or Backspace removes a blank node and promotes its children.
+Drag a bullet to move a branch or click it for more controls. Alt+↑/↓ moves branches and
 Alt+←/→ folds and unfolds them. On Apple devices use Control+Shift in place
 of Alt so Option+Arrow remains available for text navigation.
 
@@ -63,7 +69,7 @@ outline, Ctrl+X (⌘+X) cuts the selection. Delete or Backspace removes it.
 Unselected children move up to fill the gap. Paste with Ctrl+V (⌘+V) to
 insert independent copies after the target node or selection. Pasting into
 an empty leaf fills it first. Each cut, deletion or paste takes one undo
-step. Other apps receive a nested Markdown list.
+step. Other apps receive Markdown with paragraphs and nested lists.
 
 Search filters paths. Terms can match different nodes along the path from a
 root to a result. Type `@` or `#` in search or a node for tag suggestions,

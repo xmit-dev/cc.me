@@ -120,8 +120,8 @@ h1 { font-size: clamp(32px, 4vw, 42px); font-weight: 720; line-height: 1.22; let
 
 /* The child guide sits on the parent bullet's center line. */
 #tree {
-  --indent: 34px; --toggle: 20px; --bullet: 27px; --top: 20px;
-  margin: 22px 0 0 -4px; padding: 0; color: var(--text); letter-spacing: -.012em;
+  --indent: 34px; --toggle: 20px; --bullet: 27px; --top: 20px; --overhang: 4px; --inset: 6px;
+  margin: 22px 0 0 calc(-1 * var(--overhang)); padding: 0; color: var(--text); letter-spacing: -.012em;
 }
 .branch { display: block; list-style: none; min-width: 0; }
 .branch > ul { position: relative; padding-left: clamp(0px, 100% - 190px, var(--indent)); }
@@ -143,7 +143,7 @@ h1 { font-size: clamp(32px, 4vw, 42px); font-weight: 720; line-height: 1.22; let
 .toggle:disabled { visibility: hidden; }
 .bullet { width: var(--bullet); cursor: grab; }
 .bullet::after { content: ""; border-radius: 50%; width: 7px; height: 7px; background: var(--dot); }
-#tree:not(.selecting) > li > .row > .bullet::after { width: 9px; height: 9px; }
+#tree:not(.selecting) > li:not(.plain) > .row > .bullet::after { width: 9px; height: 9px; }
 .toggle[aria-expanded=false] + .bullet::after { box-shadow: 0 0 0 4px color-mix(in srgb, var(--dot) 16%, transparent); }
 .bullet:not([draggable=true]), .selecting .bullet { cursor: pointer; }
 .row .bullet:hover { background: none; }
@@ -155,7 +155,7 @@ h1 { font-size: clamp(32px, 4vw, 42px); font-weight: 720; line-height: 1.22; let
 #tree.selecting .selected .bullet::after {
   content: "✓"; font: 700 12px/15px Inter, sans-serif; background: var(--accent); color: var(--bg); border-color: var(--accent);
 }
-.content, .row textarea { min-width: 0; flex: 1; padding: 7px 6px; line-height: 26px; overflow-wrap: anywhere; }
+.content, .row textarea { min-width: 0; flex: 1; padding: 7px var(--inset, 6px); line-height: 26px; overflow-wrap: anywhere; }
 .content[tabindex] { cursor: text; }
 .content .tag { color: var(--accent); font-weight: 520; cursor: pointer; text-decoration: none; border-radius: 4px; }
 .content .tag:hover { text-decoration: underline; }
@@ -168,6 +168,20 @@ h1 { font-size: clamp(32px, 4vw, 42px); font-weight: 720; line-height: 1.22; let
 .row:has(.count:not([hidden])) .content { flex: none; max-width: calc(100% - var(--toggle) - var(--bullet) - 85px); }
 .row-add { width: 26px; color: var(--muted); margin-left: auto; opacity: 0; }
 .row:hover .row-add, .row:focus-within .row-add { opacity: 1; }
+/* Paragraphs start at the document margin. Keep the node actions at the far
+   edge and let any children start a fresh first-level list. */
+.plain > ul { padding-left: 0; }
+.plain > ul::before { display: none; }
+.plain > .row { margin-left: calc(var(--overhang) - var(--inset)); }
+.plain > .row > .toggle { order: 1; }
+.plain > .row > .toggle:disabled { display: none; }
+.plain > .row > .bullet { order: 2; color: var(--muted); }
+#tree:not(.selecting) .plain > .row > .bullet::after {
+  content: "⋯"; background: none; box-shadow: none; width: auto; height: auto; font-size: 19px;
+}
+@media (hover: hover) {
+  #tree:not(.selecting) .plain > .row:not(:hover, :focus-within) > .bullet { opacity: 0; }
+}
 #add { color: var(--muted); padding: 6px 10px; gap: 9px; font-size: 15px; margin: 10px 0 0 10px; }
 #add:hover { color: var(--accent); background: var(--tint); }
 #add span { display: inline-flex; gap: 9px; align-items: center; }
@@ -263,6 +277,7 @@ kbd { border: 1px solid var(--border); border-bottom-width: 2px; }
 #snapshot:focus-visible { outline-offset: -2px; }
 #snapshot h3 { margin: 0 0 15px; font-size: 25px; letter-spacing: -.04em; line-height: 1.3; color: var(--ink); overflow-wrap: anywhere; }
 #snapshot > ul, #snapshot li > ul { padding-left: 22px; list-style: disc; }
+#snapshot > ul > .plain { margin-left: -22px; list-style: none; }
 #snapshot li::marker { color: var(--dot); }
 #snapshot .content { font-size: 16px; padding: 4px; }
 @media (max-width: 760px) {
@@ -272,7 +287,7 @@ kbd { border: 1px solid var(--border); border-bottom-width: 2px; }
   .heading { margin-bottom: 20px; }
   .toolbar, #editing, #formats { gap: 0; }
   .divider { margin-inline: 5px; }
-  #tree { --indent: 25px; --toggle: 20px; --bullet: 22px; margin-left: -6px; }
+  #tree { --indent: 25px; --toggle: 20px; --bullet: 22px; --overhang: 6px; }
   #add { margin-left: 6px; }
   #tree:empty + #add { padding-left: 21px; }
   #status { margin-right: 1px; }
@@ -293,9 +308,8 @@ kbd { border: 1px solid var(--border); border-bottom-width: 2px; }
   .toolbar { padding-block: 5px; }
   .divider { flex: none; margin-inline: 4px; }
   .toolbar button { width: 32px; }
-  #tree { --indent: 20px; margin-top: 15px; font-size: 15px; }
+  #tree { --indent: 20px; --inset: 4px; margin-top: 15px; font-size: 15px; }
   .row textarea, #query { font-size: 16px; }
-  .content, .row textarea { padding-inline: 4px; }
   .row-add { display: none; }
   .row:focus-within .row-add { display: flex; }
   #tree > li > .row > .content > p:only-child > strong:only-child { font-size: 16px; }
@@ -377,7 +391,7 @@ mark[data-author] { color: inherit; background: light-dark(hsl(var(--hue) 85% 50
 }
 .row .source { flex: 1; min-width: 0; margin-block: 7px; line-height: 26px; }
 .row textarea { margin-block: 0; }
-.row .mirror { padding-inline: 6px; overflow-wrap: anywhere; }
+.row .mirror { padding-inline: var(--inset); overflow-wrap: anywhere; }
 .remote-cursor {
   position: absolute; width: 2px; background: var(--author); pointer-events: none;
   border-radius: 1px; font: 550 11px/1.5 Inter, sans-serif; letter-spacing: normal;
@@ -393,5 +407,5 @@ mark[data-author] { color: inherit; background: light-dark(hsl(var(--hue) 85% 50
 }
 .remote-cursor.end::after { left: auto; right: -3px; border-radius: 4px 4px 0 4px; }
 @media (max-width: 590px) {
-  .row .mirror { font-size: 16px; padding-inline: 4px; }
+  .row .mirror { font-size: 16px; }
 }

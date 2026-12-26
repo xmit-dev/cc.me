@@ -1,5 +1,5 @@
 import { VersionVector } from "./loro-1.21.3/loro.js";
-import { renderMarkdown } from "./markdown.js";
+import { isParagraph, renderMarkdown } from "./markdown.js";
 import { identityChange } from "./identity.js";
 import { highlight } from "./contributors.js";
 
@@ -30,6 +30,10 @@ function preview(items, tree, contributors) {
   const list = document.createElement("ul");
   for (const item of items) {
     const li = document.createElement("li");
+    if (isParagraph(item)) {
+      li.className = "plain";
+      li.role = "none";
+    }
     const content = document.createElement("div");
     content.dir = "auto";
     content.className = "content";

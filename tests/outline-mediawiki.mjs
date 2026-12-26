@@ -64,4 +64,36 @@ test("MediaWiki exports the full tree and the selected historical version on a r
   assert.match(wiki, /<table class="wikitable"><tr><th>A<\/th>/);
   assert.match(wiki, /\[https:\/\/example\.com\/image\.jpg Alt\]/);
   assert.match(wiki, /%5d%7b%7btarget%7d%7d test\]/i);
+
+  const exported = await page.evaluate(async () => {
+    const { outlineMarkdown } = await import("/outline/markdown.js");
+    const { mediaWiki } = await import("/outline/mediawiki.js");
+    const node = (text, plain = false, ...children) => ({ meta: { text, plain }, children });
+    const mixed = [
+      node("Before"),
+      node("## Heading", true),
+      node("Intro **text**", true, node("Child", true, node("Nested", true))),
+      node("Next", false, node("[x] Done", true)),
+      node("- First\n- Second", true),
+      node("- [ ] Explicit", true),
+      node("[] Shorthand", true),
+      node("#project", true),
+      node("Last"),
+    ];
+    const list = [node("One\nTwo", false, node("[] Task", true)), node("End", "true")];
+    return {
+      markdown: outlineMarkdown(mixed), wiki: mediaWiki("Title", mixed),
+      list: outlineMarkdown(list), bullets: mediaWiki("Title", list),
+    };
+  });
+  assert.equal(exported.markdown, [
+    "- Before", "## Heading", "Intro **text**", "- Child\n  - Nested\n- Next\n  - [x] Done",
+    "- First\n- Second", "- [ ] Explicit", "[] Shorthand", "#project", "- Last",
+  ].join("\n\n"));
+  assert.equal(exported.wiki, [
+    "== Title ==", "* Before", "<h2>Heading</h2>", "Intro '''text'''", "* Child\n** Nested\n* Next\n** ☑ Done",
+    "<ul><li>First</li><li>Second</li></ul>", "<ul><li>☐ Explicit</li></ul>", "☐ Shorthand", "&#35;project", "* Last\n",
+  ].join("\n\n"));
+  assert.equal(exported.list, "- One\n  Two\n  - [ ] Task\n- End");
+  assert.equal(exported.bullets, "== Title ==\n\n* One<br />Two\n** ☐ Task\n* End\n");
 });

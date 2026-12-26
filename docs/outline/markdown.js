@@ -36,17 +36,32 @@ export function taskMarkdown(source) {
   });
 }
 
-export function outlineMarkdown(items) {
+// Ignore a stale root flag if a concurrent move has nested the node.
+export function isParagraph(item) {
+  return !item.parent && item.meta.plain === true;
+}
+
+// Descendants gain one list level, including the children of a paragraph.
+export function outlineText(items, format) {
   const lines = [];
-  function write(items, indent) {
-    for (const item of items) {
-      const source = taskMarkdown(item.meta.text || "").replace(/^- (?=\[[ xX]\] )/, "");
-      lines.push(indent + "- " + source.replaceAll("\n", "\n" + indent + "  "));
-      write(item.children, indent + "  ");
-    }
+  let afterParagraph = false;
+  function write(item, level) {
+    if (lines.length && (afterParagraph || !level)) lines.push("");
+    lines.push(format(item.meta.text || "", level));
+    afterParagraph = !level;
+    for (const child of item.children) write(child, level + 1);
   }
-  write(items, "");
+  for (const item of items) write(item, isParagraph(item) ? 0 : 1);
   return lines.join("\n");
+}
+
+export function outlineMarkdown(items) {
+  return outlineText(items, (text, level) => {
+    if (!level) return text;
+    const indent = "  ".repeat(level - 1);
+    const source = taskMarkdown(text).replace(/^- (?=\[[ xX]\] )/, "");
+    return indent + "- " + source.replaceAll("\n", "\n" + indent + "  ");
+  });
 }
 
 let expanded;
