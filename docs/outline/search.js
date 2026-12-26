@@ -55,6 +55,7 @@ export function setupSearch({ list, query, rows, render, editor }) {
     }
     const hasTags = terms.some(term => /^[@#]/.test(term));
     const found = [];
+    let shown = 0;
 
     // A result completes the path, or matches again under an existing result.
     // Only keep branches leading to such a node. Never change the user's folds.
@@ -77,6 +78,7 @@ export function setupSearch({ list, query, rows, render, editor }) {
         const children = li.lastElementChild;
         const descendant = filter(children, rest);
         li.hidden = !hit && !descendant && !editing;
+        if (!li.hidden) shown++;
         children.hidden = !descendant;
         row.querySelector(".count").hidden = true;
         const toggle = row.querySelector(".toggle");
@@ -91,6 +93,7 @@ export function setupSearch({ list, query, rows, render, editor }) {
       list.classList.add("filtering");
       $("#fold-all").disabled = true;
       filter(list, terms);
+      $("#nodes").textContent = `Showing ${shown} of ${rows.size} ${rows.size === 1 ? "node" : "nodes"}`;
     } else if (list.classList.contains("filtering")) {
       list.classList.remove("filtering");
       for (const li of rows.values()) {
@@ -100,13 +103,13 @@ export function setupSearch({ list, query, rows, render, editor }) {
       render();
     }
 
-    $("#prev").disabled = $("#next").disabled = !found.length;
+    $("#prev").disabled = $("#next").disabled = found.length < 2;
     if (!found.length) {
       $("#matches").textContent = terms.length ? "No results" : "";
       return;
     }
     result = (result + step + found.length) % found.length;
-    $("#matches").textContent = `${result + 1} of ${found.length}`;
+    $("#matches").textContent = found.length === 1 ? "1 match" : `Match ${result + 1} of ${found.length}`;
     found[result].classList.add("found");
     if (step || document.activeElement === query) found[result].scrollIntoView({ block: "nearest" });
   }

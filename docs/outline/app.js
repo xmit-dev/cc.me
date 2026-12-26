@@ -139,7 +139,7 @@ function stats() {
     const source = li.dataset.id === active ? editor.value : li.source;
     words += source.match(/[\p{Letter}\p{Number}][^\s]*/gu)?.length || 0;
   }
-  $("#nodes").textContent = plural(rows.size, "node");
+  if (!query.value.trim()) $("#nodes").textContent = plural(rows.size, "node");
   $("#words").textContent = plural(words, "word");
   document.title = (title.value.trim() || "Untitled outline") + " · Outliner · cc.me";
   if (undo) {
@@ -218,6 +218,11 @@ function merge(snapshot) {
   const cursors = input && [input.selectionStart, input.selectionEnd].map(i => source.getCursor(i));
   doc.import(snapshot);
   if (sync.dirty) mergeTasks();
+  // A collaborator can move the line being edited under a folded parent.
+  // Unfold its new path before touching the DOM, so the editor stays visible.
+  if (id && !tree.isNodeDeleted(id)) {
+    for (let parent = node(id).parent(); parent; parent = parent.parent()) folded.delete(parent.id);
+  }
   render();
   if (!input || (id && !rows.get(id)?.getClientRects().length)) return;
   const positions = cursors.map(c => c && doc.getCursorPos(c)?.offset);
@@ -456,8 +461,18 @@ function eraseEmptyLine(id, key, value, caret) {
   return true;
 }
 
+function handleTab(event, id) {
+  if ((event.key !== "Tab" && event.code !== "Tab") || event.metaKey || event.ctrlKey || event.altKey) return false;
+  // Consume the navigation key before a DOM move can blur the textarea.
+  event.preventDefault();
+  if (event.isComposing) return true;
+  if (!active) edit(id, editor.selectionStart, editor.selectionEnd, editor.selectionDirection);
+  move(id, event.shiftKey ? "outdent" : "indent");
+  return true;
+}
+
 editor.onkeydown = event => {
-  if (event.isComposing || event.defaultPrevented) return;
+  if (event.defaultPrevented || handleTab(event, active) || event.isComposing) return;
   const { key, altKey, shiftKey, ctrlKey, metaKey } = event;
   const branchCommand = !metaKey && (apple ? ctrlKey && shiftKey && !altKey : altKey && !shiftKey && !ctrlKey);
   const plain = !shiftKey && !altKey && !ctrlKey && !metaKey;
@@ -467,9 +482,6 @@ editor.onkeydown = event => {
   if (key === "Escape") {
     finish();
     rows.get(id).querySelector(".content").focus({ preventScroll: true });
-  } else if (key === "Tab") {
-    event.preventDefault();
-    move(id, shiftKey ? "outdent" : "indent");
   } else if (key === "Enter" && !shiftKey) {
     showPath(id);
     const current = rows.get(id).item;
@@ -560,10 +572,15 @@ list.onchange = event => {
   save(null, box.checked ? "Checked task" : "Unchecked task");
 };
 list.onkeydown = event => {
-  if (!event.target.classList.contains("content")) return;
+  if (!sync.editable || event.defaultPrevented || !event.target.classList.contains("content")) return;
+  const id = event.target.closest(".branch").dataset.id;
+  // Escape puts focus on this preview. Preserve the last caret there, but
+  // leave native Tab navigation alone on unrelated previews and controls.
+  if (id === selected && handleTab(event, id)) return;
+  if (event.key === "Escape") selected = null;
   if (event.key === "Enter" || event.key === " ") {
     event.preventDefault();
-    edit(event.target.closest(".branch").dataset.id);
+    edit(id);
   }
 };
 

@@ -89,7 +89,7 @@ main { width: min(840px, 100% - 80px); margin: clamp(36px, 6vh, 72px) auto 0; pa
 h1 { font-size: clamp(32px, 4vw, 42px); font-weight: 720; line-height: 1.22; letter-spacing: -.048em; }
 #title { min-height: 1.22em; }
 #title:read-only { cursor: text; }
-.meta { margin-top: 10px; color: var(--muted); font-size: 13px; gap: 10px; }
+.meta { margin-top: 10px; color: var(--muted); font-size: 13px; gap: 4px 10px; flex-wrap: wrap; }
 .meta span { display: inline-flex; align-items: center; }
 #mode { color: var(--accent); font-weight: 530; }
 #mode svg { width: 16px; }
@@ -175,10 +175,17 @@ footer button { padding: 5px; }
 .content del { color: var(--muted); }
 .content code, kbd { font: .86em/1.6 var(--mono); background: var(--quiet); padding: 2px 6px; border-radius: 5px; }
 .content code { color: var(--secondary); border: 1px solid var(--border); }
-.content pre { overflow: auto; padding: 12px; background: var(--quiet); border-radius: 7px; }
-.content pre code { border: 0; padding: 0; }
+.content pre { overflow: auto; padding: 12px; background: var(--quiet); border-radius: 7px; tab-size: 4; line-height: 1.5; }
+.content pre code { border: 0; padding: 0; color: var(--ink); }
+.content pre :is(.hljs-comment, .hljs-quote) { color: var(--secondary); font-style: italic; }
+.content pre :is(.hljs-keyword, .hljs-selector-tag, .hljs-doctag, .hljs-meta) { color: light-dark(#ae2144, #ff929a); }
+.content pre :is(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-attribute) { color: light-dark(#146748, #8bdbb3); }
+.content pre :is(.hljs-type, .hljs-title, .hljs-section, .hljs-built_in, .hljs-selector-class) { color: light-dark(#6732a6, #cfafff); }
+.content pre :is(.hljs-number, .hljs-literal, .hljs-attr, .hljs-variable, .hljs-symbol) { color: light-dark(#155ca5, #86c3ff); }
+.content pre :is(.hljs-name, .hljs-selector-id, .hljs-tag, .hljs-property) { color: light-dark(#8f4b00, #ffc187); }
+.content pre .hljs-deletion { color: var(--red); }
 .content blockquote { margin: .5em 0; padding: 0 1em; border-left: 3px solid var(--dot); color: var(--secondary); }
-.content img { max-width: 100%; max-height: 50vh; }
+.content img { max-width: 100%; max-height: 50vh; vertical-align: middle; border-radius: 6px; }
 .content table { display: block; overflow: auto; border-collapse: collapse; }
 .content th, .content td { padding: .3em .65em; border: 1px solid var(--stroke); }
 .content th, .content tr:nth-child(even) { background: var(--quiet); }

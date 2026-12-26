@@ -32,8 +32,13 @@ Open `/outline` or choose **New outline** to start with a blank title and no
 nodes. Enter a title and press Enter to write the first node. Each node renders
 GitHub-flavored Markdown, including tables, fenced code, links and task lists.
 Click a node to edit its source. Shift+Enter inserts a line break and Escape
-returns to the preview. Remote images appear as links so opening a shared
-outline won’t contact third parties.
+returns to the preview. Images written as `![alt](url)` load automatically
+in the preview and history. External hosts see the image request and viewer’s
+IP address. The browser sends no referrer.
+
+Use a language after the opening fence (such as `js`, `python` or `rust`)
+to highlight code in previews and history. Unlabeled and unsupported code
+blocks stay plain.
 
 Type `[]` at the start of a line to insert `[ ] `, or type `[x] ` for a
 completed task. Click the checkbox in the preview to toggle it for everyone.
@@ -94,7 +99,11 @@ run `esbuild node_modules/loro-crdt/web/index.js --bundle --format=esm --minify
 --outfile=docs/outline/loro-1.21.3/loro.js`. Change the versioned directory and
 URLs when updating these cached files. The Inter font is
 `files/inter-latin-wght-normal.woff2` from `@fontsource-variable/inter@6.0.0`.
-Markdown uses the same marked and DOMPurify bundle as Rooms.
+Markdown uses the same marked and DOMPurify bundle as Rooms. The bundled
+highlight.js common languages and BSD license come from `highlight.js@11.11.1`.
+Rebuild with `esbuild node_modules/highlight.js/es/common.js --bundle
+--format=esm --minify --supported:template-literal=false
+--outfile=docs/outline/highlight-11.11.1/common.js`.
 
 With a local gateway and Flower running, set `OUTLINE_TEST_URL` to
 `http://127.0.0.1:3000/outline` and run `node --test tests/outline.mjs` with

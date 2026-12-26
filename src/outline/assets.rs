@@ -40,6 +40,21 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             get(|| async { crate::script(include_str!("../../docs/outline/markdown.js")) }),
         )
         .route(
+            "/outline/highlight-11.11.1/common.js",
+            get(|| async {
+                (
+                    [(header::CACHE_CONTROL, IMMUTABLE)],
+                    crate::script(include_str!(
+                        "../../docs/outline/highlight-11.11.1/common.js"
+                    )),
+                )
+            }),
+        )
+        .route(
+            "/outline/highlight-11.11.1/LICENSE",
+            get(|| async { include_str!("../../docs/outline/highlight-11.11.1/LICENSE") }),
+        )
+        .route(
             "/outline/loro-1.21.3/loro.js",
             get(|| async {
                 (
@@ -85,7 +100,7 @@ async fn page() -> impl IntoResponse {
             (header::REFERRER_POLICY, "no-referrer"),
             (
                 header::CONTENT_SECURITY_POLICY,
-                "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+                "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; img-src 'self' data: https: http:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
             ),
         ],
         Html(include_str!("../../docs/outline/index.html")),

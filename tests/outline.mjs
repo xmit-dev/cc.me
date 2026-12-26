@@ -110,7 +110,7 @@ test("GFM, safe previews and independent view and edit links", options, async t 
     "```js", "a < b", "```", "",
     "- [ ] Todo", "- [x] Done", "",
     "<script>throw new Error('test')</script>", "[invalid](javascript:alert(1))",
-    "![external](https://example.com/image.jpg)", "[fragment](#edit=bad)",
+    "[fragment](#edit=bad)",
   ].join("\n"));
   await page.keyboard.press("Escape");
   const { edit, view } = await links(page);
@@ -393,7 +393,8 @@ test("filter paths, step through matches and restore folds", options, async t =>
   await page.click("#find");
   await page.fill("#query", "#june design @sam");
   assert.deepEqual(await visible(), ["Launch #June", "Design", "Draft @Sam", "Ship @Sam"]);
-  assert.equal(await page.innerText("#matches"), "1 of 2");
+  assert.equal(await page.innerText("#matches"), "Match 1 of 2");
+  assert.equal(await page.innerText("#nodes"), "Showing 4 of 6 nodes");
   await press("Enter");
   assert.equal(await page.innerText(".found .content"), "Ship @Sam");
   await page.click("#prev");
@@ -401,10 +402,14 @@ test("filter paths, step through matches and restore folds", options, async t =>
   await page.fill("#query", "design other");
   assert.deepEqual(await visible(), []);
   assert.equal(await page.innerText("#matches"), "No results");
+  assert.equal(await page.innerText("#nodes"), "Showing 0 of 6 nodes");
   await page.fill("#query", "");
   assert.deepEqual(await visible(), folded);
   await page.fill("#query", "ship");
+  assert.equal(await page.innerText("#matches"), "1 match");
+  assert.equal(await page.innerText("#nodes"), "Showing 3 of 6 nodes");
   await press("Escape");
+  assert.equal(await page.innerText("#nodes"), "6 nodes");
   assert.deepEqual(await visible(), folded);
 });
 
@@ -431,7 +436,7 @@ test("complete tags in Markdown and in read-only search", options, async t => {
   await viewer.getByRole("option", { name: "#Café" }).waitFor();
   await viewer.keyboard.press("Enter");
   assert.equal(await viewer.inputValue("#query"), "follow #Café ");
-  assert.equal(await viewer.innerText("#matches"), "1 of 1");
+  assert.equal(await viewer.innerText("#matches"), "1 match");
   await viewer.keyboard.insertText("@");
   await viewer.keyboard.press("Escape");
   assert.equal(await viewer.getByRole("listbox").count(), 0);
@@ -465,6 +470,52 @@ test("only the active row is highlighted and outdent preserves order and caret",
   assert.deepEqual(await highlights(), []);
   await press("Control+z");
   assert.equal(await page.locator("#tree > li").count(), 1);
+});
+
+test("Tab and Shift+Tab keep the current line and caret across editing and preview", options, async t => {
+  const page = await (await fixture(t))(url);
+  const press = key => page.keyboard.press(key);
+  await page.click("#add");
+  await page.fill(editor, "Parent");
+  await press("Enter");
+  await page.fill(editor, "Current");
+  await page.locator(editor).evaluate(el => el.setSelectionRange(3, 3));
+  // Exercise the non-atomic DOM move used in older browsers, too.
+  await page.evaluate(() => { Element.prototype.moveBefore = undefined; });
+  for (const preview of [true, false]) {
+    for (const key of ["Tab", "Shift+Tab"]) {
+      if (preview) await press("Escape");
+      await press(key);
+      assert.equal(await page.locator("#tree > li").count(), key === "Tab" ? 1 : 2);
+      assert.deepEqual(await page.locator(editor).evaluate(el =>
+        [el === document.activeElement, el.value, el.selectionStart]), [true, "Current", 3]);
+    }
+  }
+});
+
+test("a remote indent opens the folded path and keeps the editor focused", options, async t => {
+  const open = await fixture(t);
+  const a = await open(url);
+  await a.click("#add");
+  await a.fill(editor, "Parent");
+  await a.keyboard.press("Enter");
+  await a.fill(editor, "Child");
+  await a.keyboard.press("Tab");
+  await a.click("#add");
+  await a.fill(editor, "Current");
+  const { edit } = await links(a);
+  const b = await open(edit);
+  await a.click("#fold-all");
+  await a.locator(content).last().click();
+  await a.locator(editor).evaluate(el => el.setSelectionRange(3, 3));
+  await b.locator(content).last().click();
+  await b.keyboard.press("Tab");
+  await a.waitForFunction(() => document.querySelectorAll("#tree > li").length === 1);
+  assert.ok(await a.isVisible(editor + ":focus"));
+  await a.keyboard.press("Shift+Tab");
+  assert.equal(await a.locator("#tree > li").count(), 2);
+  assert.equal(await a.inputValue(editor + ":focus"), "Current");
+  assert.equal(await a.locator(editor).evaluate(el => el.selectionStart), 3);
 });
 
 test("Delete and Backspace erase blank nodes without losing children", options, async t => {
@@ -604,4 +655,83 @@ test("tag links toggle path filters, support Back and share filtered read-only v
   assert.equal((await visible(reader)).length, 4);
   assert.ok(!reader.url().includes("&q="));
   assert.ok(await reader.isVisible("#mode"));
+});
+
+test("HTTPS images embed automatically for authors, editors and readers without a referrer", options, async t => {
+  const open = await fixture(t);
+  const author = await open(url);
+  const { edit, view } = await links(author);
+  const reader = await open(view);
+  const writer = await open(edit);
+  const src = "https://images.example.test/sky.gif?size=640&fit=contain";
+  const alt = 'Blue "sky" & clouds';
+  const requests = [];
+  for (const [role, tab] of Object.entries({ author, reader, writer })) {
+    await tab.route("https://images.example.test/**", async route => {
+      const request = route.request();
+      requests.push([role, request.url(), request.resourceType(), (await request.allHeaders()).referer]);
+      await route.fulfill({
+        contentType: "image/gif",
+        body: Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64"),
+      });
+    });
+  }
+  async function checkImage(tab) {
+    await tab.waitForFunction(() => document.querySelector("#tree .content img")?.naturalWidth === 1);
+    assert.equal(await tab.locator("#tree .content img").getAttribute("alt"), alt);
+  }
+  await author.click("#add");
+  await author.fill(editor, `Caption\n\n![${alt}](${src})`);
+  await author.keyboard.press("Escape");
+  await checkImage(author);
+  await saved(author);
+
+  // Exercise both opening a saved outline and receiving a new image live.
+  await Promise.all([checkImage(reader), checkImage(writer)]);
+  await reader.reload();
+  await checkImage(reader);
+  assert.deepEqual(new Set(requests.map(([role]) => role)), new Set(["author", "reader", "writer"]));
+  for (const [, requestUrl, type, referrer] of requests) {
+    assert.equal(requestUrl, src);
+    assert.equal(type, "image");
+    assert.equal(referrer, undefined);
+  }
+  assert.equal(await reader.locator(editor).count(), 0);
+});
+
+test("missing and unsupported Markdown image destinations stay inert", options, async t => {
+  const page = await (await fixture(t))(url);
+  await page.click("#add");
+  await page.fill(editor, [
+    "![Missing]()", "![Fragment](#edit=bad)", "![Script](javascript:alert())",
+    "![Not an image](data:text/html;base64,SGVsbG8=)",
+  ].join("\n"));
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator("#tree .content :is(img,button,a,script)").count(), 0);
+  assert.match(await page.innerText(content), /Missing/);
+});
+
+test("only labeled code fences are highlighted in the live outline and history", options, async t => {
+  const page = await (await fixture(t))(url);
+  const source = 'const tag = "<img onerror=alert(1)> #code";';
+  const lines = ["js", "", "unknown-syntax"].map(lang => "```" + lang + "\n" + source + "\n```");
+  await page.click("#add");
+  await page.fill(editor, lines.join("\n\n"));
+  await page.keyboard.press("Escape");
+  async function check(root) {
+    const blocks = page.locator(root + " pre > code");
+    assert.equal(await blocks.count(), 3);
+    assert.deepEqual(await blocks.allTextContents(), lines.map(() => source + "\n"));
+    assert.equal(await blocks.first().locator(".hljs-keyword").innerText(), "const");
+    assert.ok(await blocks.first().locator(".hljs-string").count());
+    assert.equal(await blocks.nth(1).locator("span").count(), 0);
+    assert.equal(await blocks.nth(2).locator("span").count(), 0);
+    assert.equal(await page.locator(root + " pre :is(img, a, script)").count(), 0);
+  }
+  await check("#tree");
+  await page.click("#history-button");
+  await check("#snapshot");
+  await page.keyboard.press("Escape");
+  await page.locator(content).click();
+  assert.equal(await page.inputValue(editor), lines.join("\n\n"));
 });

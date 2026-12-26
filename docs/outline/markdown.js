@@ -1,4 +1,5 @@
 import { DOMPurify, marked } from "/rooms/vendor.js";
+import hljs from "./highlight-11.11.1/common.js";
 
 const startsLine = (source, offset) => offset === 0 || source[offset - 1] === "\n";
 
@@ -66,16 +67,24 @@ export function expandTasks(editor, event, id) {
 }
 
 class OutlineRenderer extends marked.Renderer {
+  code(token) {
+    const language = token.lang?.trim().split(/\s+/, 1)[0].toLowerCase();
+    if (!language || !hljs.getLanguage(language)) return super.code({ text: token.text });
+    const { value } = hljs.highlight(token.text, { language, ignoreIllegals: true });
+    // Both the code and the generated spans go through the same sanitizer.
+    return super.code({ text: value, escaped: true, lang: language });
+  }
+
   html({ text }) {
     return this.text({ text });
   }
 
-  // Opening a shared outline must not send requests to other sites.
   image(token) {
-    if (/^data:image\/(?:png|jpeg|gif|webp|avif);base64,/i.test(token.href)) {
-      return super.image(token);
-    }
-    return this.link({ ...token, autolink: true, text: token.text || "Open image" });
+    const href = token.href.trim();
+    const inline = /^data:image\/(?:png|jpeg|gif|webp|avif);base64,/i.test(href);
+    if (inline || (href && !href.startsWith("#") && URL.canParse(href, location.href) &&
+        /^https?:$/.test(new URL(href, location.href).protocol))) return super.image(token);
+    return this.text({ text: token.text });
   }
 }
 
@@ -92,12 +101,16 @@ export function renderMarkdown(source, editable = false) {
   const body = DOMPurify.sanitize(html, {
     RETURN_DOM_FRAGMENT: true,
     ALLOWED_TAGS: ["p", "br", "strong", "em", "del", "blockquote", "ul", "ol", "li", "input",
-      "pre", "code", "a", "img", "hr", "h1", "h2", "h3", "h4", "h5", "h6",
+      "pre", "code", "span", "a", "img", "hr", "h1", "h2", "h3", "h4", "h5", "h6",
       "table", "thead", "tbody", "tr", "th", "td"],
-    ALLOWED_ATTR: ["href", "src", "alt", "title", "start", "type", "checked", "align"],
+    ALLOWED_ATTR: ["href", "src", "alt", "title", "start", "type", "checked", "align", "class"],
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,
   });
+  for (const image of body.querySelectorAll("img")) {
+    image.referrerPolicy = "no-referrer";
+    image.decoding = "async";
+  }
   for (const link of body.querySelectorAll("a")) {
     if (!/^(?:https?:\/\/|mailto:)/i.test(link.getAttribute("href"))) {
       link.replaceWith(...link.childNodes);
