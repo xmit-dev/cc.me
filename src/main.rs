@@ -25,7 +25,7 @@ use base64::{
 };
 use crypto_box::{
     PublicKey,
-    aead::rand_core::{OsRng, TryRngCore},
+    aead::rand_core::{OsRng, RngCore},
 };
 use curve25519_dalek::edwards::CompressedEdwardsY;
 #[cfg(test)]
@@ -1809,7 +1809,6 @@ fn secret_page_response(html: &str, nonce: &str) -> Response {
 fn csp_nonce() -> AppResult<String> {
     let mut bytes = [0u8; SECRET_CSP_NONCE_BYTES];
     OsRng
-        .unwrap_err()
         .try_fill_bytes(&mut bytes)
         .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "randomness failed"))?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
@@ -2057,7 +2056,7 @@ async fn enqueue_request(
     for (key_suffix, verifying_key) in &public_keys {
         let public_key = derive_x25519_public_key(verifying_key)?;
         let ciphertext = public_key
-            .seal(&mut OsRng.unwrap_err(), &plaintext)
+            .seal(&mut OsRng, &plaintext)
             .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "encryption failed"))?;
 
         messages.push((key_suffix.clone(), ciphertext));
@@ -3158,7 +3157,6 @@ fn validate_batch_ids(ids: &[String]) -> AppResult<()> {
 fn random_alias_id() -> AppResult<String> {
     let mut bytes = [0u8; ALIAS_ID_BYTES];
     OsRng
-        .unwrap_err()
         .try_fill_bytes(&mut bytes)
         .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "randomness failed"))?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
@@ -3167,7 +3165,6 @@ fn random_alias_id() -> AppResult<String> {
 fn random_secret_id() -> AppResult<String> {
     let mut bytes = [0u8; SECRET_ID_BYTES];
     OsRng
-        .unwrap_err()
         .try_fill_bytes(&mut bytes)
         .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "randomness failed"))?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
@@ -4707,9 +4704,7 @@ mod tests {
         let x25519_public_key = derive_x25519_public_key(&verifying_key).unwrap();
 
         let plaintext = b"hello world";
-        let ciphertext = x25519_public_key
-            .seal(&mut OsRng.unwrap_err(), plaintext)
-            .unwrap();
+        let ciphertext = x25519_public_key.seal(&mut OsRng, plaintext).unwrap();
 
         let x25519_secret_key = derive_x25519_secret_key(&signing_key);
         let decrypted = x25519_secret_key.unseal(&ciphertext).unwrap();

@@ -243,7 +243,7 @@ impl Store {
         Err(contention())
     }
 
-    pub async fn query<T: DeserializeOwned>(
+    pub async fn query<T: DeserializeOwned + 'static>(
         &self,
         name: &str,
         args: &Value,
@@ -261,7 +261,7 @@ impl Store {
         Ok(result.value)
     }
 
-    pub async fn mutate<T: DeserializeOwned>(
+    pub async fn mutate<T: DeserializeOwned + 'static>(
         &self,
         name: &str,
         args: &Value,
@@ -279,7 +279,7 @@ impl Store {
         Ok(result.value)
     }
 
-    pub async fn watch<T: DeserializeOwned>(
+    pub async fn watch<T: DeserializeOwned + 'static>(
         &self,
         name: &str,
         args: &Value,

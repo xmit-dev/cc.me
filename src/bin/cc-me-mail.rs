@@ -15,7 +15,7 @@ use std::{
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use cc_me::storage::{MagicLink, StatBucket, Store, unix_seconds};
-use crypto_box::aead::rand_core::{OsRng, TryRngCore};
+use crypto_box::aead::rand_core::{OsRng, RngCore};
 use sha2::{Digest, Sha256};
 use time::{OffsetDateTime, format_description::well_known::Rfc2822};
 
@@ -177,12 +177,12 @@ async fn create_magic_link(
 ) -> Result<String, Box<dyn Error>> {
     for _ in 0..4 {
         let mut key = [0u8; EMAIL_KEY_BYTES];
-        OsRng.unwrap_err().try_fill_bytes(&mut key)?;
+        OsRng.try_fill_bytes(&mut key).map_err(|e| e.to_string())?;
         let token = URL_SAFE_NO_PAD.encode(key);
         let token_hash = URL_SAFE_NO_PAD.encode(Sha256::digest(key));
 
         let mut id = [0u8; EMAIL_LINK_ID_BYTES];
-        OsRng.unwrap_err().try_fill_bytes(&mut id)?;
+        OsRng.try_fill_bytes(&mut id).map_err(|e| e.to_string())?;
         let id = URL_SAFE_NO_PAD.encode(id);
 
         let now = unix_seconds() as i64;

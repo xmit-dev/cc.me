@@ -157,7 +157,7 @@ async fn save(
 mod tests {
     use super::*;
     use axum::{body::Body, http::Request};
-    use crypto_box::aead::rand_core::{OsRng, TryRngCore};
+    use crypto_box::aead::rand_core::{OsRng, RngCore};
     use ed25519_dalek::{Signer, SigningKey};
     use http_body_util::BodyExt;
     use tower::ServiceExt;

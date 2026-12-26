@@ -8,5 +8,5 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-flower-sdk = { git = "https://github.com/ipsomachina/flower", rev = "02eef992bc7d285e9a2655a7ab7c751e66418f80" }
+flower-sdk = "=0.0.20261227"
 subtle = "2.6"

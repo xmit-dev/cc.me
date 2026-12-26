@@ -346,7 +346,7 @@ The passkey origin defaults to `https://cc.me`. For local development use
 
 ## Run
 
-Install the Flower CLI at revision `02eef992bc7d285e9a2655a7ab7c751e66418f80`
+Install the Flower CLI with `cargo install --locked cargo-flower --version 0.0.20261227`
 and make the `wasm32-unknown-unknown` Rust target available. Run
 `process-compose up` to start a local Flower node, deploy the storage module,
 and serve cc.me at `http://127.0.0.1:3000`. Local Flower data and credentials
