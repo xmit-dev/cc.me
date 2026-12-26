@@ -6,7 +6,7 @@ import { readNodes, setupSelection } from "./selection.js";
 import { Sync } from "./sync.js";
 import { setupAccount } from "./account.js";
 import { Contributors, highlight } from "./contributors.js";
-import { setupPresence } from "./presence.js";
+import { editorCaret, setupPresence } from "./presence.js";
 import { mediaWiki } from "./mediawiki.js";
 
 const $ = selector => document.querySelector(selector);
@@ -31,7 +31,7 @@ for (const input of [title, editor]) {
   input.before(mirror);
 }
 
-let doc, tree, heading, sync, undo, selection, contributors, presence;
+let doc, tree, heading, sync, undo, selection, contributors, presence, showAccount;
 let active, current, lastInput;
 const rows = new Map();
 const folded = new Set();
@@ -86,18 +86,12 @@ async function start() {
   heading = doc.getText("title");
   sync = new Sync(doc, merge, status);
   selection = setupSelection({ list, rows, visible, focusPreview, editable: sync.editable, removeNodes });
-  let initial;
-  await setupAccount((...identity) => {
-    if (!contributors) { initial = identity; return; }
-    contributors.identify(...identity);
-    render();
-  });
   const blank = !sync.access;
   if (blank) sync.changed();
   else await sync.open();
   contributors = new Contributors(doc, sync);
   await contributors.preload();
-  contributors.identify(...initial);
+  showAccount = await setupAccount(contributors, render);
   if (sync.version) sync.schedule(0);
   sync.beforeSnapshot = () => contributors.flush();
   if (sync.editable) undo = new UndoManager(doc, {
@@ -110,7 +104,7 @@ async function start() {
   $("#editing").hidden = $("#add").hidden = !sync.editable;
   $("#empty").hidden = sync.editable;
   $("#share").disabled = false;
-  $("#document").hidden = false;
+  $(".outline-head").hidden = $("#document").hidden = false;
   $("#loading").hidden = true;
   render();
   restoreFilter();
@@ -118,8 +112,12 @@ async function start() {
 }
 
 function resize(input) {
+  // Measuring a tall textarea at one row can briefly shrink the page enough
+  // for the browser to clamp its scroll position.
+  if (input === editor) field.style.minHeight = input.style.height;
   input.style.height = "auto";
   input.style.height = input.scrollHeight + "px";
+  if (input === editor) field.style.minHeight = "";
 }
 
 function resizeFields() {
@@ -131,7 +129,7 @@ document.fonts.ready.then(resizeFields);
 
 // Keep keyboard navigation and search results below the pinned controls,
 // including when the title wraps or the search bar opens.
-const head = $(".outline-head");
+const head = $(".pinned");
 new ResizeObserver(() => {
   document.documentElement.style.setProperty("--head-height", head.offsetHeight + "px");
 }).observe(head);
@@ -169,6 +167,10 @@ function branch(item) {
     const bullet = li.querySelector(".bullet");
     if (sync.editable) {
       bullet.title = "Drag to move or click for actions";
+      // A fast release can otherwise start a fling and swallow the next tap.
+      bullet.ontouchmove = event => {
+        if (touch && drag && event.cancelable) event.preventDefault();
+      };
       li.querySelector(".content").tabIndex = 0;
     } else {
       bullet.title = bullet.ariaLabel = "Select branch";
@@ -218,6 +220,7 @@ function stats() {
 }
 
 function render() {
+  showAccount?.();
   const value = heading.toString();
   if (value !== title.value) title.value = value;
   mirror(title, heading);
@@ -250,6 +253,7 @@ function render() {
       folded.delete(id);
     }
   }
+  if (drag && !drag.isConnected) endDrag();
   if (current && !seen.has(current)) {
     current = null;
     $("#actions").hidePopover();
@@ -285,8 +289,40 @@ function mergeTasks() {
   doc.commit({ origin: "merge-tasks", message: "Merged task changes" });
 }
 
+// Exclude the pinned controls and the on-screen keyboard.
+function outlineViewport() {
+  const viewport = window.visualViewport;
+  const top = Math.max(head.getBoundingClientRect().bottom, viewport?.offsetTop || 0);
+  const bottom = viewport ? viewport.offsetTop + viewport.height : innerHeight;
+  return { top, bottom };
+}
+
+// Follow the caret only when it's on screen. Someone reading elsewhere
+// should stay on that row, even in browsers without scroll anchoring.
+function scrollAnchor() {
+  const { top, bottom } = outlineViewport();
+  function track(element, measure = () => element.getBoundingClientRect()) {
+    const before = measure();
+    if (before.top + before.height <= top || before.top >= bottom) return;
+    return () => {
+      if (!element.getClientRects().length) return;
+      const delta = measure().top - before.top;
+      if (Math.abs(delta) >= 1) window.scrollBy(0, delta);
+    };
+  }
+  if (active) {
+    const restore = track(editor, () => editorCaret(editor)) || track(editor);
+    if (restore) return restore;
+  }
+  if (scrollY > 0) {
+    const row = document.elementFromPoint(innerWidth / 2, top + 16)?.closest(".row");
+    if (row) return track(row);
+  }
+}
+
 // Resolve both ends against Loro character IDs after a remote edit.
 function merge(snapshot) {
+  const restoreScroll = scrollAnchor();
   const input = active ? editor : document.activeElement === title ? title : null;
   const source = active ? text(active) : heading;
   const id = active;
@@ -301,12 +337,21 @@ function merge(snapshot) {
   // Unfold its new path before touching the DOM, so the editor stays visible.
   if (id && !tree.isNodeDeleted(id)) {
     for (let parent = node(id).parent(); parent; parent = parent.parent()) folded.delete(parent.id);
+    const value = text(id).toString();
+    if (editor.value !== value) editor.value = value;
   }
   render();
-  if (!input || (id && !rows.get(id)?.getClientRects().length)) return;
-  const positions = cursors.map(c => c && doc.getCursorPos(c)?.offset);
-  if (id) edit(id, ...positions, direction);
-  else input.setSelectionRange(...positions, direction);
+  if (input && (!id || rows.get(id)?.getClientRects().length)) {
+    const [start, end] = cursors.map(c => c && doc.getCursorPos(c)?.offset);
+    // insertBefore can blur the field on browsers without moveBefore. Only
+    // restore focus in that case, and leave an unchanged selection alone.
+    if (id && active !== id) edit(id, start, end, direction, false);
+    else if (start !== input.selectionStart || end !== input.selectionEnd || direction !== input.selectionDirection) {
+      input.setSelectionRange(start, end, direction);
+    }
+  }
+  cursors?.forEach(cursor => cursor?.free());
+  restoreScroll?.();
 }
 
 function save(input, message = input === "title" ? "Edited title" : "Edited node") {
@@ -326,7 +371,7 @@ function save(input, message = input === "title" ? "Edited title" : "Edited node
   } else render();
 }
 
-function edit(id, start, end = start, direction) {
+function edit(id, start, end = start, direction, reveal = true) {
   if (!sync.editable || !rows.get(id)?.getClientRects().length) return;
   if (active !== id) {
     selection.clear();
@@ -344,7 +389,7 @@ function edit(id, start, end = start, direction) {
   resize(editor);
   editor.focus({ preventScroll: true });
   editor.setSelectionRange(start ?? source.length, end ?? source.length, direction);
-  editor.scrollIntoView({ block: "nearest" });
+  if (reveal) editor.scrollIntoView({ block: "nearest" });
 }
 
 function finish() {
@@ -742,6 +787,8 @@ function clickOffset(content, event) {
 }
 
 list.onclick = event => {
+  // Some touch browsers also synthesize a click after a short drag.
+  if (dragged && event.detail) return event.preventDefault();
   const target = event.target;
   const li = target.closest(".branch");
   if (!li) return;
@@ -832,35 +879,31 @@ for (const menu of document.querySelectorAll(".menu")) {
   });
 }
 
-// Drop on the top or bottom of a row to place beside it, in the middle to nest.
-let drag, drop;
+let drag, drop, touch, scrollFrame, dragged;
 function clearDrop() {
   if (drop) delete drop.dataset.drop;
   drop = null;
 }
-list.ondragstart = event => {
-  if (!sync.editable || !event.target.matches(".bullet")) return;
-  if (query.value.trim()) return event.preventDefault();
-  drag = event.target.closest(".branch");
-  event.dataTransfer.effectAllowed = "move";
-  event.dataTransfer.setData("text/plain", drag.source);
-  const rect = drag.firstElementChild.getBoundingClientRect();
-  event.dataTransfer.setDragImage(drag.firstElementChild, event.clientX - rect.left, event.clientY - rect.top);
-  drag.classList.add("dragging");
-};
-list.ondragover = event => {
+function endDrag() {
+  cancelAnimationFrame(scrollFrame);
+  touch = null;
+  drag?.classList.remove("dragging");
+  drag = null;
   clearDrop();
-  const row = event.target.closest(".row");
-  if (!drag || !row || drag.contains(row)) return;
-  event.preventDefault();
+}
+
+// Drop on the top or bottom of a row to place beside it, in the middle to nest.
+function markDrop(target, clientY) {
+  const row = target?.closest(".row");
+  if (!row || !list.contains(row) || drag.contains(row)) return clearDrop();
+  if (row !== drop) clearDrop();
   const rect = row.getBoundingClientRect();
-  const y = (event.clientY - rect.top) / rect.height;
+  const y = (clientY - rect.top) / rect.height;
   drop = row;
   drop.dataset.drop = y < 0.3 ? "above" : y > 0.7 ? "below" : "inside";
-};
-list.ondrop = event => {
-  if (!drag || !drop) return;
-  event.preventDefault();
+}
+function moveBranch() {
+  if (!drop || !drop.isConnected || drag.contains(drop) || query.value.trim()) return;
   const source = node(drag.dataset.id);
   const target = node(drop.closest(".branch").dataset.id);
   if (drop.dataset.drop === "above") source.moveBefore(target);
@@ -871,11 +914,85 @@ list.ondrop = event => {
   }
   if (source.parent() && isParagraph(drag.item)) source.data.delete("plain");
   save(null, "Moved branch");
+}
+
+list.ondragstart = event => {
+  if (!sync.editable || !event.target.matches(".bullet")) return;
+  if (touch || query.value.trim() || selection.size) return event.preventDefault();
+  drag = event.target.closest(".branch");
+  event.dataTransfer.effectAllowed = "move";
+  event.dataTransfer.setData("text/plain", drag.source);
+  const rect = drag.firstElementChild.getBoundingClientRect();
+  event.dataTransfer.setDragImage(drag.firstElementChild, event.clientX - rect.left, event.clientY - rect.top);
+  drag.classList.add("dragging");
 };
-list.ondragend = () => {
-  drag?.classList.remove("dragging");
-  drag = null;
-  clearDrop();
+list.ondragover = event => {
+  if (!drag) return;
+  markDrop(event.target, event.clientY);
+  if (drop) event.preventDefault();
+};
+list.ondrop = event => {
+  if (!drag || !drop) return;
+  event.preventDefault();
+  moveBranch();
+};
+list.ondragend = endDrag;
+
+// Leave taps on the button. Once a finger moves, keep tracking it even
+// outside the tree or if a collaborator moves the source row.
+list.onpointerdown = event => {
+  dragged = false;
+  if (event.pointerType === "mouse" || !event.isPrimary || drag || selection.size || query.value.trim()) return;
+  if (!event.target.matches(".bullet[draggable=true]")) return;
+  touch = event;
+};
+list.onpointermove = event => {
+  if (event.pointerId !== touch?.pointerId) return;
+  if (!drag) {
+    if (Math.hypot(event.clientX - touch.clientX, event.clientY - touch.clientY) < 6) return;
+    list.setPointerCapture(event.pointerId);
+    dragged = true;
+    drag = touch.target.closest(".branch");
+    drag.classList.add("dragging");
+  }
+  touch = event;
+  cancelAnimationFrame(scrollFrame);
+  trackTouch();
+};
+function touchTarget() {
+  const { clientX, clientY } = touch;
+  let target = document.elementFromPoint(clientX, clientY);
+  // The half-em gap between roots also counts as above the next row.
+  if (target === list) {
+    const gap = parseFloat(getComputedStyle(list).fontSize) / 2;
+    target = document.elementFromPoint(clientX, clientY + gap);
+  }
+  markDrop(target, clientY);
+}
+function trackTouch() {
+  touchTarget();
+  // Keep scrolling under a stationary finger at either edge of the usable area.
+  const { top, bottom } = outlineViewport();
+  const y = touch.clientY;
+  const distance = y < top + 44 ? y - top - 44 : Math.max(0, y - bottom + 44);
+  if (!distance) return;
+  scrollFrame = requestAnimationFrame(() => {
+    const before = scrollY;
+    window.scrollBy(0, Math.max(-12, Math.min(12, distance / 4)));
+    if (before !== scrollY) trackTouch();
+  });
+}
+list.onpointerup = event => {
+  if (event.pointerId !== touch?.pointerId) return;
+  if (drag) {
+    touch = event;
+    touchTarget();
+    moveBranch();
+  }
+  endDrag();
+};
+list.onpointercancel = list.onlostpointercapture = event => {
+  if (event.pointerId === touch?.pointerId && (event.type === "pointercancel" || event.target === list)) endDrag();
 };
 
 const { search, dismiss, restoreFilter } = setupSearch({ list, query, rows, render, editor });
@@ -961,7 +1078,7 @@ for (const modal of document.querySelectorAll("dialog")) {
 
 $("#retry").onclick = () => location.reload();
 start().catch(error => {
-  $("#loading").hidden = $("#document").hidden = true;
+  $("#loading").hidden = $(".outline-head").hidden = $("#document").hidden = true;
   $("#error").hidden = false;
   $("#error p").textContent = error.message || "Check the link and try again.";
 });

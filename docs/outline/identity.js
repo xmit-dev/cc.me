@@ -10,6 +10,10 @@ function verify(key, value, signature) {
 
 export const identityChange = "Updated contributors";
 
+export function validName(name) {
+  return typeof name === "string" && name === name.trim() && [...name].length <= 40 && !/\p{Cc}/u.test(name);
+}
+
 // Guest keys never leave this browser. The service certifies a fresh signing
 // key per signed-in tab, independently of the shared document signing key.
 function guestPair(storage) {
@@ -35,6 +39,7 @@ export class Identity {
     this.storage = "outline:guest:" + this.outline;
     this.proofs = doc.getMap("proofs");
     this.certificates = doc.getMap("certificates");
+    this.guestNames = doc.getMap("guestNames");
     this.claims = doc.getMap("claims");
     this.peer = doc.peerIdStr;
     this.reset();
@@ -57,11 +62,35 @@ export class Identity {
     if (!account || !this.issuer) return false;
     const { id, name, revision, key, signature } = account;
     const tuple = ["cc.me/outline/account/v1", id, name, revision, key];
+    return this.verifyProfile(this.issuer, tuple, signature);
+  }
+
+  verifyProfile(key, tuple, signature) {
     const cached = this.certified.get(signature);
     if (cached) return cached === JSON.stringify(tuple);
-    if (!verify(this.issuer, tuple, signature)) return false;
+    if (!verify(key, tuple, signature)) return false;
     this.certified.set(signature, JSON.stringify(tuple));
     return true;
+  }
+
+  get name() {
+    return this.account?.name ?? this.profiles.get(this.id)?.name ?? "";
+  }
+
+  // Guest names belong to this outline. Only the guest can sign a name for
+  // their key, even though all editors can write the shared map.
+  guestProfile(key, name) {
+    return ["cc.me/outline/guest-name/v1", this.outline, key, name];
+  }
+
+  renameGuest(name) {
+    if (!this.sync.editable || this.account || !validName(name) || name === this.name) return;
+    this.flush();
+    if (name) this.guestNames.set(this.key, [name, sign(this.pair, this.guestProfile(this.key, name))]);
+    else this.guestNames.delete(this.key);
+    this.commit();
+    this.refresh();
+    this.sync.changed({ immediate: true });
   }
 
   // The guest and the new account must both authorize the reassignment.
@@ -203,6 +232,13 @@ export class Identity {
 
   refresh() {
     this.profiles = new Map();
+    for (const [key, profile] of Object.entries(this.guestNames.toJSON())) {
+      if (!Array.isArray(profile) || !/^[\w-]{43}$/.test(key)) continue;
+      const [name, signature] = profile;
+      if (validName(name) && this.verifyProfile(key, this.guestProfile(key, name), signature)) {
+        this.profiles.set(key, { name });
+      }
+    }
     const keys = new Map();
     for (const account of Object.values(this.certificates.toJSON())) {
       if (!this.certificate(account)) continue;

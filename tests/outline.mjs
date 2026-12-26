@@ -189,6 +189,58 @@ test("concurrent offline changes merge into the live outline, including the same
   assert.deepEqual(await a.locator(content).allInnerTexts(), ["left middle right", "another node"]);
 });
 
+test("remote edits preserve a phone's reading position and focused editor", options, async t => {
+  const open = await fixture(t);
+  const phone = await open(url, { viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true });
+  for (const line of ["Start", "Middle", "A long note\n".repeat(80)]) {
+    await phone.tap("#add");
+    await phone.fill(editor, line);
+  }
+  const other = await open((await links(phone)).edit);
+  await other.locator(content).nth(1).click();
+  await phone.locator(content).first().tap();
+  const position = () => phone.locator(editor + ":focus").evaluate(input => ({
+    top: input.getBoundingClientRect().top, caret: input.selectionStart, scroll: scrollY,
+  }));
+  // Scroll away from the focused node without closing the editor.
+  await phone.evaluate(() => window.scrollTo(0, 800));
+  const reading = await position();
+  assert.ok(reading.top < 0);
+  await other.fill(editor, "Changed");
+  await phone.getByText("Changed", { exact: true }).waitFor();
+  assert.deepEqual(await position(), reading);
+
+  // A tall editor near the end of the document must stay put during
+  // measurement, even when the browser doesn't anchor scroll positions.
+  await phone.locator(content).last().tap();
+  await phone.locator(editor).evaluate(input => {
+    document.documentElement.style.overflowAnchor = "none";
+    input.setSelectionRange(420, 420);
+    window.scrollTo(0, 800);
+  });
+  const writing = await position();
+  assert.equal(writing.scroll, 800);
+  await other.fill(editor, "Changed again\n" + "More text\n".repeat(8));
+  await phone.locator(content).nth(1).filter({ hasText: "Changed again" }).waitFor();
+  const after = await position();
+  assert.equal(after.caret, writing.caret);
+  assert.ok(Math.abs(after.top - writing.top) < 1);
+  assert.ok(after.scroll > writing.scroll);
+
+  // An insertion earlier in the very same note should leave the visible
+  // caret on the same line of the screen.
+  await other.locator(content).last().click();
+  await other.press(editor, "Control+Home");
+  const prefix = "A new line!\n".repeat(16);
+  await other.keyboard.insertText(prefix);
+  await phone.waitForFunction(() => document.querySelector("#tree textarea").value.startsWith("A new line!"));
+  const note = await position();
+  const lineHeight = await phone.locator(editor).evaluate(el => parseFloat(getComputedStyle(el).lineHeight));
+  assert.equal(note.caret, writing.caret + prefix.length);
+  assert.ok(Math.abs(note.top + 16 * lineHeight - writing.top) < 1);
+  assert.equal((await phone.locator("header").boundingBox()).y, 0);
+});
+
 test("move a branch by its bullet, delete it and restore its children", options, async t => {
   const page = await (await fixture(t))(url);
   await page.click("#add");
@@ -211,6 +263,48 @@ test("move a branch by its bullet, delete it and restore its children", options,
   await page.keyboard.press("Escape");
   assert.deepEqual(await page.locator(content).allInnerTexts(), ["Another", "Parent", "Child"]);
   await saved(page);
+});
+
+test("drag a branch by touch to reorder or nest it, and tap for actions", options, async t => {
+  const page = await (await fixture(t))(url, { viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
+  await page.tap("#add");
+  await page.fill(editor, "Parent");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.fill(editor, "Child");
+  await page.tap("#add");
+  await page.fill(editor, "Another");
+  await page.keyboard.press("Escape");
+
+  const roots = page.locator("#tree > li > .row > .content");
+  const bullet = page.locator(".row", { hasText: "Parent" }).locator(".bullet");
+  const target = page.locator(".row", { hasText: "Another" });
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, ...touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+  async function drag(zone, end = "touchEnd") {
+    const handle = await bullet.boundingBox(), row = await target.boundingBox();
+    const x = handle.x + handle.width / 2, y = handle.y + handle.height / 2;
+    const toX = row.x + row.width / 2, toY = row.y + row.height * (zone === "below" ? .9 : .5);
+    await touch("touchStart", { x, y });
+    for (const step of [.25, .5, .75, 1]) {
+      await touch("touchMove", { x: x + (toX - x) * step, y: y + (toY - y) * step });
+    }
+    await page.locator(`.row[data-drop="${zone}"]`, { hasText: "Another" }).waitFor();
+    await touch(end);
+    assert.equal(await page.locator(".dragging, [data-drop], #actions:popover-open, #tree textarea").count(), 0);
+  }
+
+  await drag("below", "touchCancel");
+  assert.deepEqual(await roots.allInnerTexts(), ["Parent", "Another"]);
+  await drag("below");
+  assert.deepEqual(await roots.allInnerTexts(), ["Another", "Parent"]);
+  await drag("inside");
+  assert.deepEqual(await roots.allInnerTexts(), ["Another"]);
+  assert.deepEqual(await page.locator("#tree ul ul .content").allInnerTexts(), ["Child"]);
+  await page.tap('[data-action="undo"]');
+  assert.deepEqual(await roots.allInnerTexts(), ["Another", "Parent"]);
+  await bullet.tap();
+  assert.ok(await page.isVisible("#actions"));
 });
 
 test("copy separate branches in outline order and paste over a blank node in one undo step", options, async t => {
@@ -1213,6 +1307,52 @@ test("only labeled code fences are highlighted in the live outline and history",
   assert.equal(await page.inputValue(editor), lines.join("\n\n"));
 });
 
+test("a guest can set and clear a name for one outline without changing authorship", options, async t => {
+  const open = await fixture(t);
+  const guest = await open(url);
+  const { edit, view } = await links(guest);
+  const reader = await open(view);
+  const accountOps = [];
+  guest.on("request", request => {
+    if (new URL(request.url()).pathname === "/outline/account") accountOps.push(request.postDataJSON().op);
+  });
+  assert.equal(await guest.innerText("#account"), "Set name");
+  await guest.click("#account");
+  await guest.fill("#name", "Mina");
+  await guest.press("#name", "Enter");
+  await guest.locator("#account").filter({ hasText: "Mina" }).waitFor();
+  await reader.locator("#contributors .participant").filter({ hasText: "Mina" }).waitFor({ state: "attached" });
+  assert.equal(await guest.locator("#contributors [data-author]").count(), 0);
+  await guest.click("#add");
+  await guest.fill(editor, "Packing");
+  await saved(guest);
+  await reader.waitForSelector('#tree mark[title^="Mina ·"]');
+  await reader.waitForSelector('.remote-cursor[data-label="Mina"]');
+  const author = () => reader.locator("#tree mark").evaluate(mark =>
+    [mark.dataset.author, mark.style.getPropertyValue("--hue")]);
+  const original = await author();
+  assert.equal(original[1], "0");
+  await reader.click("#participants");
+  assert.equal(await reader.innerText("#contributors .participant"), "Mina");
+  assert.match(await reader.innerText("#contributors small"), /^Guest/);
+  assert.equal(await reader.innerText("#contributors code"), original[0]);
+  await reader.keyboard.press("Escape");
+
+  await guest.click("#new");
+  await saved(guest);
+  assert.equal(await guest.innerText("#account"), "Set name");
+  await guest.goto(edit);
+  await guest.locator("#account").filter({ hasText: "Mina" }).waitFor();
+  await guest.click("#account");
+  assert.equal(await guest.inputValue("#name"), "Mina");
+  await guest.fill("#name", "");
+  await guest.click("#rename");
+  await reader.waitForSelector('#tree mark[title^="Contributor 1 ·"]');
+  assert.deepEqual(await author(), original);
+  assert.equal(await guest.innerText("#account"), "Set name");
+  assert.ok(accountOps.every(op => op === "state"));
+});
+
 test("only edits earn colors, and verified authors follow text across tabs, splits and joins", options, async t => {
   const open = await fixture(t);
   const a = await open(url);
@@ -1303,7 +1443,7 @@ test("authorship requires an intact signature scoped to this outline and these e
     const { LoroDoc } = await import("/outline/loro-1.21.3/loro.js");
     const { Contributors } = await import("/outline/contributors.js");
     const make = (doc, id) => {
-      const contributors = new Contributors(doc, { access: { id }, editable: true });
+      const contributors = new Contributors(doc, { access: { id }, editable: true, changed() {} });
       contributors.identify(null);
       return contributors;
     };
@@ -1312,7 +1452,7 @@ test("authorship requires an intact signature scoped to this outline and these e
     doc.getText("title").insert(0, "Original");
     doc.commit();
     author.contributed();
-    author.flush();
+    author.renameGuest("Mina");
     const original = doc.export({ mode: "snapshot" });
     const check = (id, tamper) => {
       const copy = LoroDoc.fromSnapshot(original);
@@ -1327,10 +1467,15 @@ test("authorship requires an intact signature scoped to this outline and these e
     };
     const update = author.signPresence({ session: "1", caret: null });
     const recipient = make(LoroDoc.fromSnapshot(original), "test-one");
+    const names = recipient.doc.getMap("guestNames");
+    const label = recipient.person(author.id).label;
+    names.set(author.id, ["Changed", names.get(author.id)[1]]);
+    recipient.refresh();
     return [check("test-one"), check("test-two"), check("test-one", true),
-      recipient.verifyPresence(update)?.id === author.id, !!recipient.verifyPresence(update)];
+      recipient.verifyPresence(update)?.id === author.id, !!recipient.verifyPresence(update),
+      label, recipient.person(author.id).label];
   });
-  assert.deepEqual(result, [true, false, false, true, false]);
+  assert.deepEqual(result, [true, false, false, true, false, "Mina", "Contributor 1"]);
 });
 
 test("a silent cursor relay times out independently of healthy saves", options, async t => {
@@ -1378,4 +1523,35 @@ test("formatting and undo preserve another contributor's words", options, async 
   await saved(b);
   await reader.waitForSelector("#tree strong mark");
   assert.equal(await reader.getAttribute("#tree strong mark", "data-author"), original);
+});
+
+test("history credits each edit to its author, including a deletion by another editor", options, async t => {
+  const open = await fixture(t);
+  const a = await open(url);
+  await a.click("#add");
+  await a.fill(editor, "Original");
+  await a.click("#account");
+  await a.fill("#name", "Mina");
+  await a.click("#rename");
+  const { edit, view } = await links(a);
+  const b = await open(edit);
+  const original = await b.getAttribute("#tree mark", "data-author");
+  await b.click(".bullet");
+  await b.click('[data-action="delete"]');
+  await saved(b);
+
+  const reader = await open(view);
+  await reader.click("#history-button");
+  const author = reader.locator("#change-author [data-author]");
+  assert.equal(await reader.innerText("#change"), "Deleted branch");
+  assert.equal(await author.innerText(), "Contributor 2");
+  assert.notEqual(await author.getAttribute("data-author"), original);
+  await reader.click("#earlier");
+  assert.equal(await reader.innerText("#change"), "Edited node");
+  assert.equal(await author.innerText(), "Mina");
+  assert.equal(await author.getAttribute("data-author"), original);
+  assert.match(await reader.getAttribute("#version", "aria-valuetext"), /Mina/);
+  await reader.press("#version", "Home");
+  assert.equal(await reader.innerText("#change"), "Blank outline");
+  assert.ok(await reader.isHidden("#change-author"));
 });

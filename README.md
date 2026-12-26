@@ -55,9 +55,13 @@ right edge of a paragraph to open its menu or drag it.
 
 Outdenting a nested node preserves line order by nesting following siblings
 under it. Delete or Backspace removes a blank node and promotes its children.
-Drag a bullet to move a branch or click it for more controls. Alt+↑/↓ moves branches and
-Alt+←/→ folds and unfolds them. On Apple devices use Control+Shift in place
-of Alt so Option+Arrow remains available for text navigation.
+Drag a bullet with a finger or mouse to move the whole branch. Drop near the
+top or bottom of a row to put it before or after that row, or in the middle to
+nest it. On a touch screen, hold near the top or bottom of the outline to
+scroll while dragging. Tap or click the bullet for more controls.
+Alt+↑/↓ moves branches and Alt+←/→ folds and unfolds them. On Apple devices
+use Control+Shift in place of Alt so Option+Arrow remains available for text
+navigation.
 
 Ctrl-click (⌘-click on Apple devices) to select or deselect a branch.
 Shift-click selects a range of rows. From a node preview, Shift+↑/↓ extends
@@ -96,16 +100,21 @@ IDs and connection status. Compare IDs when names match. Read-only viewers
 appear as an anonymous count. Each contributor gets a color on their first
 edit in this outline, starting at hues 0°, 180°, 90°, 270°, 45°, 225°, 135°
 and 315°. Live cursors use the same colors as the faint highlights on the
-title and node text. History shows authorship too. Older or unverified text
-stays uncolored.
+title and node text. **Version history** shows who made each change, including
+moves and deletions. Changes without verified authorship show **Unverified
+author**. Unverified text stays uncolored.
 
 Guests keep a separate signing key for each outline in browser storage.
-Clearing site data loses that identity. Choose **Sign in** to create or use
-a passkey across devices. In an editable outline, signing in links this
-browser’s earlier guest edits to your account. Select your account to change
-your optional display name or sign out. Subsequent guest edits get a fresh
-identity. cc.me stores your account and name. People with links can recognize
-your account ID and name across outlines you contribute to.
+Clearing site data loses that identity. In an editable outline, choose
+**Set name** and **Save name** to share a guest name just for this outline.
+Anyone with a link can see it. Select your name to change it or save a blank
+name to return to the default label.
+
+The same menu lets you create a passkey or sign in across devices. Signing in
+links this browser’s earlier guest edits to your account. Select your account
+to change your optional display name or sign out. Subsequent guest edits get
+a fresh identity. cc.me stores your account and name. People with links can
+recognize your account ID and name across outlines you contribute to.
 
 The fragment after `#edit=` contains two independent random 32-byte values,
 an Ed25519 signing seed and a secretbox key, encoded together as unpadded
@@ -114,9 +123,11 @@ The public key identifies the same document from either link. The signing seed
 and encryption key stay in the browser.
 
 Browsers verify separate Ed25519 signatures on edit batches and cursor
-updates. Guest IDs are public keys. For signed-in editors, browsers trust
-cc.me to certify each tab’s public key, account ID and display name. Linking
-guest edits requires signatures from both keys. Names are self-selected.
+updates. Guest IDs are public keys. Guest names are signed with the guest
+key for that outline and saved in its encrypted snapshot. For signed-in
+editors, browsers trust cc.me to certify each tab’s public key, account ID
+and display name. Linking guest edits requires signatures from both keys.
+Names are self-selected.
 Anyone with the edit link can still change or delete shared content.
 
 The WebSocket relay uses a separate Flower record that expires after 20

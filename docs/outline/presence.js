@@ -4,6 +4,14 @@ import { decode, encode, seal, unseal } from "./sync.js";
 
 const timeout = 14_000;
 
+function caretOffset(input) {
+  return input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd;
+}
+
+export function editorCaret(input) {
+  return caretRect(input.previousElementSibling, caretOffset(input));
+}
+
 // The editor mirror contains the full source. In a preview, place a caret in
 // hidden Markdown syntax at the nearest visible edge without changing the DOM.
 function caretRect(root, offset) {
@@ -103,7 +111,7 @@ export function setupPresence({ doc, access, contributors, rows, title, editor, 
     if (document.hidden || !document.hasFocus()) return null;
     const id = input === title ? "title" : input === editor ? active() : null;
     if (!id) return null;
-    const offset = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd;
+    const offset = caretOffset(input);
     const cursor = (input === title ? heading : text(id)).getCursor(offset);
     const data = cursor && encode(cursor.encode());
     cursor?.free();

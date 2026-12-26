@@ -65,6 +65,8 @@ test("a passkey unifies earlier contributions across browsers and sign-out start
   await contribute(first, "First browser");
   const [original] = await authors(first);
   assert.ok(original.id && original.hue);
+  await profile(first, "#rename", "Guest writer");
+  await checkName(first, "Guest writer", original.id);
   await profile(first, "#register", "Ada");
   const [registered] = await authors(first);
   assert.equal(registered.hue, original.hue);
@@ -85,7 +87,7 @@ test("a passkey unifies earlier contributions across browsers and sign-out start
   await first.keyboard.press("Escape");
 
   const { page: second } = await open(first.url(), credentials[0]);
-  assert.equal(await second.innerText("#account"), "Sign in");
+  assert.equal(await second.innerText("#account"), "Set name");
   await first.focus("#title");
   const cursor = second.locator('h1 .remote-cursor[data-label="Ada Lovelace"]');
   await cursor.waitFor();
@@ -110,7 +112,7 @@ test("a passkey unifies earlier contributions across browsers and sign-out start
   assert.deepEqual(await authors(first), [registered, registered]);
 
   await profile(second, "#logout");
-  assert.equal(await second.innerText("#account"), "Sign in");
+  assert.equal(await second.innerText("#account"), "Set name");
   await contribute(second, "After sign-out");
   const [a, b, fresh] = await authors(second);
   assert.deepEqual([a, b], [registered, registered]);

@@ -1,4 +1,5 @@
 import { encode } from "./sync.js";
+import { validName } from "./identity.js";
 
 const $ = selector => document.querySelector(selector);
 let pair;
@@ -25,8 +26,9 @@ async function passkey(register, name, signal) {
   return post(register ? "registered" : "authenticated", { credential: credential.toJSON() });
 }
 
-export async function setupAccount(onChange) {
+export async function setupAccount(contributors, render) {
   pair = nacl.sign.keyPair();
+  const editable = contributors.sync.editable;
   const button = $("#account");
   const profile = $("#profile");
   const name = $("#name");
@@ -34,14 +36,17 @@ export async function setupAccount(onChange) {
   let account, pending, authority, revision = 0;
 
   function update(next, issuer) {
+    const initial = account === undefined;
     if (account && !next) pair = nacl.sign.keyPair();
     authority = issuer;
     account = next;
-    button.querySelector("bdi").textContent = account ? account.name || "Your account" : "Sign in";
-    button.title = account ? "Manage your Outliner account" : "Sign in or create an account";
-    $("#sign-in").hidden = $("#register").hidden = !!account;
-    $("#rename").hidden = $("#logout").hidden = !account;
-    onChange(account, issuer, pair);
+    contributors.identify(account, issuer, pair);
+    button.title = account ? "Manage your Outliner account" : editable ? "Set your name or sign in" : "Sign in or create an account";
+    $("#sign-in").hidden = !!account;
+    $("#guest-info").hidden = !!account || !editable;
+    $("#rename").hidden = !account && !editable;
+    $("#logout").hidden = !account;
+    if (!initial) render();
   }
 
   // The account is optional. A failed refresh must not sign out an active editor.
@@ -98,18 +103,25 @@ export async function setupAccount(onChange) {
 
   button.onclick = () => {
     error.textContent = "";
-    name.value = account?.name || "";
+    name.value = contributors.name;
     name.setCustomValidity("");
     profile.showModal();
-    if (account) name.focus();
+    if (account || editable) name.focus();
     else $("#login").focus();
   };
   profile.onclose = () => pending?.abort();
-  name.oninput = () => name.setCustomValidity([...name.value.trim()].length > 40 ? "Use up to 40 characters." : "");
+  name.oninput = () => name.setCustomValidity(validName(name.value.trim()) ? "" : "Use up to 40 characters without control characters.");
   profile.querySelector("form").onsubmit = event => {
     event.preventDefault();
-    act(account ? "rename" : "register");
+    if (account) return act("rename");
+    if (!editable || event.submitter === $("#register")) return act("register");
+    contributors.renameGuest(name.value.trim());
+    profile.close();
+    render();
   };
   $("#login").onclick = () => act("login");
   $("#logout").onclick = () => act("logout");
+  return () => {
+    button.querySelector("bdi").textContent = contributors.name || (account ? "Your account" : editable ? "Set name" : "Sign in");
+  };
 }

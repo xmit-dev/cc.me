@@ -24,7 +24,8 @@ export class Contributors extends Identity {
     const spans = [...this.ranges.values()].flat()
       .sort((a, b) => a.lamport - b.lamport || a.peer.localeCompare(b.peer));
     const ids = [...new Set(spans.map(s => this.aliases.get(s.id) || s.id))];
-    const signature = JSON.stringify([ids, [...this.aliases], ids.map(id => this.profiles.get(id)?.name), this.id]);
+    const names = Array.from(this.profiles, ([id, profile]) => [id, profile.name]);
+    const signature = JSON.stringify([ids, [...this.aliases], names, this.id]);
     if (this.signature === signature) return;
     this.signature = signature;
     this.revision++;
@@ -51,13 +52,13 @@ export class Contributors extends Identity {
 
   participants() {
     const live = new Map(this.peers.map(p => [p.id, p.name]));
-    if (this.sync.editable) live.set(this.id, this.account?.name);
+    if (this.sync.editable) live.set(this.id, this.name);
     const details = [];
     for (const id of new Set([...this.people.keys(), ...live.keys()])) {
       const person = this.people.get(id);
       const entry = document.createElement("span");
       const self = id === this.id;
-      const label = person?.label || live.get(id) || (self ? "You" : "Guest " + short(id));
+      const label = person?.label || live.get(id) || this.profiles.get(id)?.name || (self ? "You" : "Guest " + short(id));
       entry.textContent = label + (self && label !== "You" ? " (you)" : "");
       entry.className = "participant";
       if (person) identify(entry, person);
