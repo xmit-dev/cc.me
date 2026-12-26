@@ -23,6 +23,7 @@
       <symbol id="i-pencil" viewBox="0 0 24 24"><path d="m3 21 5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L4 16ZM15 5l4 4"/></symbol>
       <symbol id="i-lock" viewBox="0 0 24 24"><path d="M7 10h10q2 0 2 2v7q0 2-2 2H7q-2 0-2-2v-7q0-2 2-2ZM8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></symbol>
       <symbol id="i-undo" viewBox="0 0 24 24"><path d="M4 8h10a6 6 0 0 1 0 12M9 3 4 8l5 5"/></symbol>
+      <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 4v5h5M3.3 9A9 9 0 1 1 4 16M12 7v5l3 2"/></symbol>
       <symbol id="i-indent" viewBox="0 0 24 24"><path d="M3 4h18M3 20h18M12 10h9m-9 4h9M4 9l3 3-3 3"/></symbol>
       <symbol id="i-outdent" viewBox="0 0 24 24"><path d="M3 4h18M3 20h18M12 10h9m-9 4h9M7 9l-3 3 3 3"/></symbol>
       <symbol id="i-bold" viewBox="0 0 24 24"><path d="M7 12V4h6a4 4 0 0 1 0 8Zm0 0v8h7a4 4 0 0 0 0-8Z" stroke-width="2.7"/></symbol>
@@ -80,12 +81,13 @@
               <button data-action="strike" aria-label="Strikethrough"><svg class="icon" aria-hidden="true"><use href="#i-strike"/></svg></button>
               <button data-action="code" aria-label="Inline code"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg></button>
               <button data-action="link" aria-label="Insert link"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg></button>
-              <button data-action="task" aria-label="Task list"><svg class="icon" aria-hidden="true"><use href="#i-task"/></svg></button>
+              <button data-action="task" aria-label="Checkbox ([])"><svg class="icon" aria-hidden="true"><use href="#i-task"/></svg></button>
             </div>
           </div>
           <span class="spacer"></span>
           <button id="fold-all" aria-label="Collapse all"><svg class="icon" aria-hidden="true"><use href="#i-fold"/></svg></button>
           <button id="find" aria-label="Search outline"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></button>
+          <button id="history-button" aria-label="Version history" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg></button>
           <button aria-label="More options" popovertarget="options"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button>
         </div>
         <div class="menu" id="options" popover>
@@ -94,7 +96,7 @@
         </div>
         <div id="search-bar" hidden>
           <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
-          <input type="search" id="query" placeholder="Search this outline" aria-label="Search this outline"/>
+          <input type="search" id="query" placeholder="Filter paths, @people or #tags" aria-label="Filter outline paths" autocomplete="off"/>
           <span id="matches" role="status"></span>
           <button id="prev" aria-label="Previous result"><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg></button>
           <button id="next" aria-label="Next result"><svg class="icon rotate" aria-hidden="true"><use href="#i-up"/></svg></button>
@@ -133,6 +135,27 @@
       <button data-action="down"><svg class="icon rotate" aria-hidden="true"><use href="#i-up"/></svg> Move down</button>
       <button data-action="delete"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg> Delete branch</button>
     </div>
+    <div id="tag-options" role="listbox" aria-label="Tags in this outline" hidden></div>
+    <dialog id="history" aria-labelledby="history-title">
+      <button class="close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      <h2 id="history-title">Version history</h2>
+      <div class="timeline">
+        <button id="earlier" aria-label="Previous version"><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></button>
+        <input type="range" id="version" min="0" step="1" aria-label="Version" autofocus/>
+        <button id="later" aria-label="Next version"><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></button>
+      </div>
+      <div class="version-info">
+        <div role="status"><strong id="change"></strong><p id="when"></p></div>
+        <button id="download-version" class="button" aria-label="Download this version as Markdown">
+          <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Download</span>
+        </button>
+      </div>
+      <section id="snapshot" tabindex="0" aria-label="Version preview">
+        <h3 dir="auto"></h3>
+        <ul></ul>
+        <p>This outline is empty.</p>
+      </section>
+    </dialog>
     <dialog id="privacy-details" aria-labelledby="privacy-title">
       <button class="close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
       <h2 id="privacy-title">Outline privacy</h2>
@@ -144,6 +167,7 @@
       <button class="close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
       <h2 id="share-title">Share outline</h2>
       <p>Anyone with a link can read the outline and its edit history.</p>
+      <p id="filter-reminder" hidden>The link includes your filter. Anyone with the link can clear it to see the full outline.</p>
       <div class="share-row">
         <label for="view-link"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg> Read only</label>
         <div><input id="view-link" readonly/><button class="button" aria-label="Copy read-only link"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
@@ -163,14 +187,16 @@
         <dt>New line in node</dt><dd><kbd>Shift</kbd> <kbd>Enter</kbd></dd>
         <dt>Indent</dt><dd><kbd>Tab</kbd></dd>
         <dt>Outdent</dt><dd><kbd>Shift</kbd> <kbd>Tab</kbd></dd>
-        <dt>Move branch</dt><dd><kbd>Alt</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dd>
-        <dt>Fold or unfold</dt><dd><kbd>Alt</kbd> <kbd>←</kbd> <kbd>→</kbd></dd>
+        <dt>Move branch</dt><dd><span class="branch-keys"><kbd>Alt</kbd></span> <kbd>↑</kbd> <kbd>↓</kbd></dd>
+        <dt>Fold or unfold</dt><dd><span class="branch-keys"><kbd>Alt</kbd></span> <kbd>←</kbd> <kbd>→</kbd></dd>
+        <dt>Checkbox at line start</dt><dd><kbd>[]</kbd> or <kbd>[x]</kbd></dd>
+        <dt>Remove empty node</dt><dd><kbd>Backspace</kbd> or <kbd>Del</kbd></dd>
         <dt>Finish editing</dt><dd><kbd>Esc</kbd></dd>
         <dt>Bold, italic, link</dt><dd><kbd>Ctrl</kbd> <kbd>B</kbd> <kbd>I</kbd> <kbd>K</kbd></dd>
         <dt>Undo or redo</dt><dd><kbd>Ctrl</kbd> <kbd>Z</kbd> <kbd>Y</kbd></dd>
         <dt>Search</dt><dd><kbd>Ctrl</kbd> <kbd>F</kbd></dd>
       </dl>
-      <p>On a Mac, use ⌘ for Ctrl and Option for Alt.</p>
+      <p>Type @ or # to suggest tags. Use ↑ and ↓ to choose, then Tab or Enter to complete.</p>
     </dialog>
   </body>
 </html>

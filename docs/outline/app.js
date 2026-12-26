@@ -1,5 +1,7 @@
 import init, { LoroDoc, LoroText, UndoManager } from "./loro-1.21.3/loro.js";
-import { renderMarkdown, toggleTask } from "./markdown.js";
+import { expandTasks, renderMarkdown, taskMarkdown, toggleTask } from "./markdown.js";
+import { showHistory } from "./history.js";
+import { filterSuffix, linkTags, setupSearch } from "./search.js";
 import { Sync } from "./sync.js";
 
 const $ = selector => document.querySelector(selector);
@@ -7,6 +9,7 @@ const list = $("#tree");
 const title = $("#title");
 const query = $("#query");
 const formatToggle = $("#format-toggle");
+const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
 const editor = document.createElement("textarea");
 editor.rows = 1;
 editor.dir = "auto";
@@ -47,13 +50,14 @@ function create(source = "", parent, index) {
 async function start() {
   await init();
   doc = new LoroDoc();
+  doc.setRecordTimestamp(true);
   tree = doc.getTree("outline");
   heading = doc.getText("title");
   sync = new Sync(doc, merge, status);
   const blank = !sync.access;
   if (blank) sync.changed();
   else await sync.open();
-  if (sync.editable) undo = new UndoManager(doc, { mergeInterval: 0 });
+  if (sync.editable) undo = new UndoManager(doc, { mergeInterval: 0, excludeOriginPrefixes: ["merge-tasks"] });
   title.readOnly = !sync.editable;
   $("#mode").hidden = sync.editable;
   $("#editing").hidden = $("#add").hidden = !sync.editable;
@@ -62,6 +66,7 @@ async function start() {
   $("#document").hidden = false;
   $("#loading").hidden = true;
   render();
+  restoreFilter();
   if (blank) title.focus();
 }
 
@@ -83,7 +88,9 @@ function text(id) { return node(id).data.get("text"); }
 function preview(li, source) {
   if (li.source === source) return;
   li.source = source;
-  li.querySelector(".content").replaceChildren(renderMarkdown(source, sync.editable));
+  const content = renderMarkdown(source, sync.editable);
+  li.tags = linkTags(content, query.value);
+  li.querySelector(".content").replaceChildren(content);
 }
 
 // Keep existing rows (including the focused textarea) when neighbors change.
@@ -155,7 +162,11 @@ function render() {
         parents = true;
         if (!folded.has(item.id)) open = true;
       }
-      if (li !== next) ul.insertBefore(li, next);
+      if (li !== next) {
+        // Moving an existing branch should keep its editor focused.
+        if (li.isConnected && ul.moveBefore) ul.moveBefore(li, next);
+        else ul.insertBefore(li, next);
+      }
       next = li.nextElementSibling;
       reconcile(li.lastElementChild, item.children);
     }
@@ -179,31 +190,54 @@ function render() {
   if (query.value) search();
 }
 
+// Concurrent toggles insert two marks at the same position in LoroText.
+// Only collapse duplicates produced by checkbox clicks, never typed Markdown.
+function mergeTasks() {
+  for (const id of rows.keys()) {
+    if (tree.isNodeDeleted(id)) continue;
+    const source = text(id);
+    const duplicates = source.toString().matchAll(/\[(x{2,}| {2,})\]/g);
+    for (const match of [...duplicates].reverse()) {
+      const start = match.index + 1;
+      const message = match[1][0] === "x" ? "Checked task" : "Unchecked task";
+      if ([...match[1]].every((_, i) => {
+        const op = source.getCursor(start + i)?.pos();
+        return op && doc.getChangeAt(op).message === message;
+      })) source.delete(start + 1, match[1].length - 1);
+    }
+  }
+  doc.commit({ origin: "merge-tasks", message: "Merged task changes" });
+}
+
 // Resolve both ends against Loro character IDs after a remote edit.
 function merge(snapshot) {
   const input = active ? editor : document.activeElement === title ? title : null;
   const source = active ? text(active) : heading;
   const id = active;
+  const direction = input?.selectionDirection;
   const cursors = input && [input.selectionStart, input.selectionEnd].map(i => source.getCursor(i));
   doc.import(snapshot);
+  if (sync.dirty) mergeTasks();
   render();
   if (!input || (id && !rows.get(id)?.getClientRects().length)) return;
   const positions = cursors.map(c => c && doc.getCursorPos(c)?.offset);
-  if (id) edit(id, ...positions);
-  else input.setSelectionRange(...positions);
+  if (id) edit(id, ...positions, direction);
+  else input.setSelectionRange(...positions, direction);
 }
 
-function save(input) {
+function save(input, message = input === "title" ? "Edited title" : "Edited node") {
   // Coalesce typing, but give each tree command its own undo step.
-  undo.setMergeInterval(input && lastInput === input ? 650 : 0);
+  const typing = input && lastInput === input;
+  undo.setMergeInterval(typing ? 650 : 0);
+  doc.setChangeMergeInterval(typing ? 2 : -1);
   lastInput = input;
-  doc.commit();
-  sync.changed();
+  doc.commit({ message });
+  sync.changed({ immediate: !input });
   if (input) stats();
   else render();
 }
 
-function edit(id, start, end = start) {
+function edit(id, start, end = start, direction) {
   if (!sync.editable || !rows.get(id)?.getClientRects().length) return;
   if (active !== id) {
     finish();
@@ -211,13 +245,14 @@ function edit(id, start, end = start) {
     const content = row.querySelector(".content");
     content.hidden = true;
     content.after(editor);
+    row.classList.add("editing");
     active = selected = id;
   }
   const source = text(id).toString();
   if (source !== editor.value) editor.value = source;
   resize(editor);
   editor.focus({ preventScroll: true });
-  editor.setSelectionRange(start ?? source.length, end ?? source.length);
+  editor.setSelectionRange(start ?? source.length, end ?? source.length, direction);
   editor.scrollIntoView({ block: "nearest" });
 }
 
@@ -225,6 +260,8 @@ function finish() {
   if (!active) return;
   const id = active;
   active = null;
+  lastInput = null;
+  editor.parentElement?.classList.remove("editing");
   editor.remove();
   const li = rows.get(id);
   if (!li) return;
@@ -233,7 +270,8 @@ function finish() {
 }
 
 editor.onblur = finish;
-editor.oninput = () => {
+editor.oninput = event => {
+  expandTasks(editor, event, active);
   text(active).update(editor.value);
   resize(editor);
   save(active);
@@ -244,18 +282,30 @@ title.oninput = () => {
   save("title");
 };
 
+// Structural edits need the full tree. Keep the current path visible when
+// clearing a search that temporarily opened a folded branch.
+function showPath(id) {
+  if (!query.value.trim()) return;
+  for (let parent = rows.get(id)?.item.parent; parent; parent = rows.get(parent).item.parent) {
+    folded.delete(parent);
+  }
+  dismiss();
+}
+
 function add(after, child = false) {
+  showPath(after);
   const target = after && rows.get(after)?.item;
   const id = child ? create("", after) : create("", target?.parent ?? undefined, target ? target.index + 1 : undefined);
-  save();
+  save(null, "Added node");
   edit(id);
 }
 
 title.onkeydown = event => {
-  if (!sync.editable || event.isComposing) return;
+  if (!sync.editable || event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
   if (event.key === "Escape") title.blur();
   if (["Enter", "ArrowDown", "Tab"].includes(event.key) && !event.shiftKey) {
     event.preventDefault();
+    showPath();
     if (list.firstElementChild) edit(list.firstElementChild.dataset.id, 0);
     else add();
   }
@@ -263,7 +313,7 @@ title.onkeydown = event => {
 $("#add").onclick = () => add();
 
 function visible() {
-  return [...list.querySelectorAll(".branch")].filter(li => !li.closest("ul[hidden]")).map(li => li.dataset.id);
+  return [...list.querySelectorAll(".branch")].filter(li => !li.closest("[hidden]")).map(li => li.dataset.id);
 }
 
 function toggle(id, collapse = !folded.has(id)) {
@@ -282,6 +332,8 @@ $("#fold-all").onclick = event => {
 
 function move(id, action) {
   if (!rows.get(id)?.getClientRects().length) return;
+  showPath(id);
+  const pos = active === id ? [editor.selectionStart, editor.selectionEnd, editor.selectionDirection] : [];
   const current = node(id);
   const parent = current.parent();
   const siblings = parent?.children() ?? tree.roots();
@@ -290,22 +342,37 @@ function move(id, action) {
   if (action === "indent" && previous) {
     current.move(previous);
     folded.delete(previous.id);
-  } else if (action === "outdent" && parent) current.moveAfter(parent);
-  else if (action === "up" && previous) current.moveBefore(previous);
+  } else if (action === "outdent" && parent) {
+    // Keep the line under the caret in place, including between siblings.
+    const following = siblings.slice(current.index() + 1);
+    current.moveAfter(parent);
+    for (const sibling of following) sibling.move(current);
+    if (following.length) folded.delete(id);
+  } else if (action === "up" && previous) current.moveBefore(previous);
   else if (action === "down" && next) current.moveAfter(next);
   else return;
-  const pos = active === id ? [editor.selectionStart, editor.selectionEnd] : [];
-  save();
+  save(null, "Moved branch");
   edit(id, ...pos);
 }
 
-function remove(id) {
+function remove(id, emptyKey) {
+  showPath(id);
   const ids = visible();
-  const previous = ids[ids.indexOf(id) - 1];
+  const index = ids.indexOf(id);
+  const previous = ids[index - 1];
+  const next = ids[index + 1];
   finish();
+  if (emptyKey) {
+    // Erasing an empty line must never delete the notes nested under it.
+    const current = node(id);
+    for (const child of current.children() ?? []) child.moveBefore(current);
+  }
   tree.delete(id);
-  save();
-  edit(previous || list.firstElementChild?.dataset.id);
+  save(null, emptyKey ? "Removed empty node" : "Deleted branch");
+  if (!rows.size) title.focus();
+  else if (emptyKey === "Delete" && next) edit(next, 0);
+  else if (previous) edit(previous);
+  else edit(list.firstElementChild?.dataset.id, 0);
 }
 
 function historyStep(redo) {
@@ -329,10 +396,11 @@ function format(action) {
   const selectedText = value.slice(from, to);
   let replacement;
   if (action === "task") {
-    const prefix = "- [ ] ";
-    const remove = /^- \[[ xX]\] /.test(value);
-    replacement = remove ? value.slice(prefix.length) : prefix + value;
-    from = to = Math.max(0, to + (remove ? -1 : 1) * prefix.length);
+    const start = value.slice(0, from).lastIndexOf("\n") + 1;
+    const line = value.slice(start);
+    const prefix = /^(?:- )?\[[ xX]?\](?:[ \t]|(?=\n|$))/.exec(line);
+    replacement = value.slice(0, start) + (prefix ? line.slice(prefix[0].length) : "[ ] " + line);
+    from = to = Math.max(start, to + replacement.length - value.length);
   } else if (action === "link") {
     const label = selectedText || "link";
     replacement = "[" + label + "](https://)";
@@ -373,9 +441,26 @@ function act(action) {
   format(action);
 }
 
+function eraseEmptyLine(id, key, value, caret) {
+  const from = value.slice(0, caret).lastIndexOf("\n") + 1;
+  const next = value.indexOf("\n", caret);
+  const to = next < 0 ? value.length : next;
+  if (value.slice(from, to).trim()) return false;
+  if (!from && next < 0) remove(id, key);
+  else {
+    // Include just one line break, even at either edge of a multiline node.
+    const previous = next < 0 || (key === "Backspace" && from > 0);
+    editor.setRangeText("", previous ? from - 1 : from, previous ? to : to + 1, "start");
+    editor.oninput();
+  }
+  return true;
+}
+
 editor.onkeydown = event => {
-  if (event.isComposing) return;
-  const { key, altKey, shiftKey } = event;
+  if (event.isComposing || event.defaultPrevented) return;
+  const { key, altKey, shiftKey, ctrlKey, metaKey } = event;
+  const branchCommand = !metaKey && (apple ? ctrlKey && shiftKey && !altKey : altKey && !shiftKey && !ctrlKey);
+  const plain = !shiftKey && !altKey && !ctrlKey && !metaKey;
   const id = active;
   const value = editor.value;
   const start = editor.selectionStart, end = editor.selectionEnd;
@@ -383,8 +468,10 @@ editor.onkeydown = event => {
     finish();
     rows.get(id).querySelector(".content").focus({ preventScroll: true });
   } else if (key === "Tab") {
+    event.preventDefault();
     move(id, shiftKey ? "outdent" : "indent");
   } else if (key === "Enter" && !shiftKey) {
+    showPath(id);
     const current = rows.get(id).item;
     if (!value && current.parent) move(id, "outdent");
     else {
@@ -394,13 +481,22 @@ editor.onkeydown = event => {
       if (!above) text(id).update(value.slice(0, start));
       const newId = above ? create("", current.parent ?? undefined, current.index)
         : firstChild ? create(tail, id, 0) : create(tail, current.parent ?? undefined, current.index + 1);
-      save();
+      save(null, "Added node");
       edit(newId, 0);
     }
+  } else if ((key === "Backspace" || key === "Delete") && start === end && eraseEmptyLine(id, key, value, start)) {
+    return event.preventDefault();
+  } else if (key === "Delete" && start === value.length) {
+    showPath(id);
+    const ids = visible();
+    const next = ids[ids.indexOf(id) + 1];
+    if (!next || text(next).toString().trim()) return;
+    remove(next, "Backspace");
   } else if (key === "Backspace" && start === 0 && end === 0 && !rows.get(id).item.children.length) {
+    showPath(id);
     const ids = visible();
     const previous = ids[ids.indexOf(id) - 1];
-    if (!value && ids.length > 1) remove(id);
+    if (previous && !text(previous).toString().trim()) remove(previous, "Delete");
     else if (previous) {
       const before = text(previous);
       const offset = before.length;
@@ -408,16 +504,16 @@ editor.onkeydown = event => {
       remove(id);
       edit(previous, offset);
     }
-  } else if (altKey && (key === "ArrowUp" || key === "ArrowDown")) {
+  } else if (branchCommand && (key === "ArrowUp" || key === "ArrowDown")) {
     move(id, key === "ArrowUp" ? "up" : "down");
-  } else if (altKey && (key === "ArrowLeft" || key === "ArrowRight")) {
+  } else if (branchCommand && (key === "ArrowLeft" || key === "ArrowRight")) {
     toggle(id, key === "ArrowLeft");
-  } else if (!shiftKey && key === "ArrowUp" && !value.slice(0, start).includes("\n")) {
+  } else if (plain && key === "ArrowUp" && !value.slice(0, start).includes("\n")) {
     const ids = visible();
     const previous = ids[ids.indexOf(id) - 1];
     if (previous) edit(previous);
     else title.focus();
-  } else if (!shiftKey && key === "ArrowDown" && !value.slice(end).includes("\n")) {
+  } else if (plain && key === "ArrowDown" && !value.slice(end).includes("\n")) {
     const ids = visible();
     const next = ids[ids.indexOf(id) + 1];
     if (!next) return;
@@ -461,7 +557,7 @@ list.onchange = event => {
   if (!sync.editable || !box.matches("[data-task]")) return;
   const source = text(box.closest(".branch").dataset.id);
   source.update(toggleTask(source.toString(), box.dataset.task));
-  save();
+  save(null, box.checked ? "Checked task" : "Unchecked task");
 };
 list.onkeydown = event => {
   if (!event.target.classList.contains("content")) return;
@@ -513,6 +609,7 @@ function clearDrop() {
 }
 list.ondragstart = event => {
   if (!sync.editable || !event.target.matches(".bullet")) return;
+  if (query.value.trim()) return event.preventDefault();
   drag = event.target.closest(".branch");
   event.dataTransfer.effectAllowed = "move";
   event.dataTransfer.setData("text/plain", drag.source);
@@ -540,7 +637,7 @@ list.ondrop = event => {
     source.move(target);
     folded.delete(target.id);
   }
-  save();
+  save(null, "Moved branch");
 };
 list.ondragend = () => {
   drag?.classList.remove("dragging");
@@ -548,52 +645,21 @@ list.ondragend = () => {
   clearDrop();
 };
 
-let result = 0;
-function search(step = 0) {
-  const match = query.value.trim().toLowerCase();
-  const found = [];
-  for (const li of list.querySelectorAll(".branch")) {
-    li.firstElementChild.classList.remove("found");
-    if (match && li.source.toLowerCase().includes(match)) found.push(li);
+const { search, dismiss, restoreFilter } = setupSearch({ list, query, rows, render, editor });
+
+if (apple) {
+  for (const key of document.querySelectorAll("#shortcuts kbd")) {
+    if (key.textContent === "Ctrl") key.textContent = "⌘";
   }
-  $("#prev").disabled = $("#next").disabled = !found.length;
-  if (!found.length) {
-    $("#matches").textContent = match ? "No results" : "";
-    return;
+  for (const keys of document.querySelectorAll(".branch-keys")) {
+    keys.innerHTML = "<kbd>Ctrl</kbd> <kbd>Shift</kbd>";
   }
-  result = (result + step + found.length) % found.length;
-  $("#matches").textContent = `${result + 1} of ${found.length}`;
-  const li = found[result];
-  for (let parent = li.item.parent; parent; parent = rows.get(parent).item.parent) {
-    folded.delete(parent);
-    branch(rows.get(parent).item);
-  }
-  li.firstElementChild.classList.add("found");
-  li.firstElementChild.scrollIntoView({ block: "nearest" });
 }
-$("#find").onclick = () => {
-  $("#search-bar").hidden = false;
-  query.focus();
-  query.select();
-  search();
-};
-query.oninput = () => { result = 0; search(); };
-query.onkeydown = event => {
-  if (event.key === "Enter") search(event.shiftKey ? -1 : 1);
-};
-$("#next").onclick = () => search(1);
-$("#prev").onclick = () => search(-1);
-$("#dismiss").onclick = () => {
-  query.value = "";
-  search();
-  $("#search-bar").hidden = true;
-  $("#find").focus();
-};
 
 document.addEventListener("keydown", event => {
-  if (!sync || $("#document").hidden || $("dialog[open]") || event.isComposing) return;
+  if (!sync || $("#document").hidden || $("dialog[open]") || event.isComposing || event.defaultPrevented) return;
   if (event.key === "Escape") formatToggle.ariaExpanded = "false";
-  if (event.key === "Escape" && !$("#search-bar").hidden) return $("#dismiss").click();
+  if (event.key === "Escape" && !$("#search-bar").hidden) return dismiss();
   if (!event.metaKey && !event.ctrlKey) return;
   const key = event.key.toLowerCase();
   if (key === "f") $("#find").click();
@@ -604,29 +670,34 @@ document.addEventListener("keydown", event => {
   event.preventDefault();
 });
 
-$("#download-md").onclick = () => {
-  $("#options").hidePopover();
-  const name = title.value.trim() || "Untitled outline";
+function download(name, items) {
   const lines = ["# " + name, ""];
   function write(items, indent) {
     for (const item of items) {
-      const source = item.meta.text.replace(/^- (?=\[[ xX]\] )/, "");
+      const source = taskMarkdown(item.meta.text || "").replace(/^- (?=\[[ xX]\] )/, "");
       lines.push(indent + "- " + source.replaceAll("\n", "\n" + indent + "  "));
       write(item.children, indent + "  ");
     }
   }
-  write(tree.toJSON(), "");
+  write(items, "");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([lines.join("\n") + "\n"], { type: "text/markdown" }));
   a.download = name + ".md";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+$("#history-button").onclick = () => showHistory(doc, download);
+$("#download-md").onclick = () => {
+  $("#options").hidePopover();
+  download(title.value.trim() || "Untitled outline", tree.toJSON());
 };
 $("#privacy").onclick = () => $("#privacy-details").showModal();
 $("#share").onclick = () => {
-  $("#view-link").value = sync.access.view;
+  const suffix = filterSuffix(query.value);
+  $("#view-link").value = sync.access.view + suffix;
+  $("#filter-reminder").hidden = !suffix;
   $("#writer").hidden = $("#reminder").hidden = !sync.editable;
-  $("#edit-link").value = sync.access.edit || "";
+  $("#edit-link").value = sync.editable ? sync.access.edit + suffix : "";
   $("#sharing").showModal();
 };
 for (const row of document.querySelectorAll(".share-row")) {

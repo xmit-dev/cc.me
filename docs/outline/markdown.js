@@ -1,5 +1,70 @@
 import { DOMPurify, marked } from "/rooms/vendor.js";
 
+const startsLine = (source, offset) => offset === 0 || source[offset - 1] === "\n";
+
+// Tag candidate markers with their source offsets. Marked strips indentation
+// and quote prefixes but preserves these tags on actual tasks, skipping code.
+function taskOffsets(source) {
+  const tagged = source.replace(/\[[ xX]?\](?=[ \t]|$)/gm, (marker, offset) => {
+    const bare = startsLine(source, offset);
+    if (!bare && marker === "[]") return marker;
+    return (bare ? "- " : "") + "[ ] " + offset + " ";
+  });
+  const offsets = [];
+  try {
+    marked.walkTokens(marked.lexer(tagged), token => {
+      if (token.type === "list_item" && token.task) offsets.push(Number.parseInt(token.text, 10));
+    });
+  } catch {
+    // Let the editor save the original source if parsing fails.
+    return [];
+  }
+  return offsets;
+}
+
+// GFM previews and exports need a list bullet. Marked also requires some
+// content after a task marker, even when the task has no label yet.
+export function taskMarkdown(source) {
+  if (!/^\[[ xX]?\](?=[ \t]|$)|\[[ xX]\][ \t]*$/m.test(source)) return source;
+  const offsets = new Set(taskOffsets(source));
+  return source.replace(/\[[ xX]?\][ \t]*/g, (marker, offset) => {
+    if (!offsets.has(offset)) return marker;
+    const next = source[offset + marker.length];
+    return (startsLine(source, offset) ? "- " : "") + marker.replace("[]", "[ ]") +
+      (!next || next === "\n" ? " &nbsp;" : "");
+  });
+}
+
+let expanded;
+export function expandTasks(editor, event, id) {
+  const last = expanded;
+  expanded = null;
+  if (!event?.inputType?.startsWith("insert") || event.isComposing) return;
+  const { value, selectionEnd: end } = editor;
+  // Typing "[] Buy milk" should give the same result as pasting it.
+  if (last && last.id === id && end === last.end + 1 && value.slice(last.start, last.end) === "[ ] ") {
+    if (event.data === " ") editor.setRangeText("", last.end, end, "end");
+    if (event.data === "(" || event.data === "[") editor.setRangeText("[]", last.start, last.end, "preserve");
+    return;
+  }
+  // Also recognize [] typed immediately before an existing line of text.
+  const beforeText = startsLine(value, end - 2) && value.slice(end - 2, end) === "[]" &&
+    end < value.length && !/[\s[(]/.test(value[end]);
+  const candidate = beforeText ? value.slice(0, end) + " " + value.slice(end) : value;
+  if (!/^\[\](?=[ \t]|$)/m.test(candidate)) return;
+  for (const offset of taskOffsets(candidate).reverse()) {
+    if (beforeText && offset !== end - 2) continue;
+    if (value.slice(offset, offset + 2) !== "[]") continue;
+    const marker = /[ \t]/.test(value[offset + 2]) ? "[ ]" : "[ ] ";
+    editor.setRangeText(marker, offset, offset + 2, "preserve");
+    if (end === offset + 2) {
+      const caret = offset + marker.length;
+      editor.setSelectionRange(caret, caret);
+      expanded = { id, start: offset, end: caret };
+    }
+  }
+}
+
 class OutlineRenderer extends marked.Renderer {
   html({ text }) {
     return this.text({ text });
@@ -17,7 +82,7 @@ class OutlineRenderer extends marked.Renderer {
 export function renderMarkdown(source, editable = false) {
   let html;
   try {
-    html = marked.parse(source, { gfm: true, breaks: true, renderer: new OutlineRenderer() });
+    html = marked.parse(taskMarkdown(source), { gfm: true, breaks: true, renderer: new OutlineRenderer() });
   } catch {
     // Pathological nesting can exceed the parser's stack. Keep the node editable.
     const text = document.createDocumentFragment();
@@ -52,16 +117,8 @@ export function renderMarkdown(source, editable = false) {
 }
 
 export function toggleTask(source, index) {
-  // Marked strips indentation and blockquote prefixes. Label potential markers
-  // with their original offsets, then count only actual tasks, skipping code.
-  const tagged = source.replace(/\[[ xX]\][ \t]+(?=\S)/g, (match, offset) => `${match}${offset} `);
-  let position;
-  marked.walkTokens(marked.lexer(tagged), token => {
-    if (token.type === "list_item" && token.task && index-- === 0) {
-      position = Number.parseInt(token.text, 10) + 1;
-    }
-  });
-  if (!Number.isInteger(position)) return source;
-  const mark = source[position] === " " ? "x" : " ";
-  return source.slice(0, position) + mark + source.slice(position + 1);
+  const offset = taskOffsets(source)[index];
+  if (!Number.isInteger(offset)) return source;
+  return source.slice(0, offset) + source.slice(offset).replace(/^\[[ xX]?\]/,
+    marker => /x/i.test(marker) ? "[ ]" : "[x]");
 }

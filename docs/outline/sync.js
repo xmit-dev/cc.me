@@ -2,7 +2,6 @@
 // A view key replaces that seed with its public key, the only part sent to cc.me.
 const encoder = new TextEncoder();
 const base = location.origin + "/outline";
-window.addEventListener("hashchange", () => location.reload());
 
 function encode(bytes) {
   let s = "";
@@ -45,7 +44,7 @@ function unseal(data, secret) {
 }
 
 export class Sync {
-  access = location.hash ? keys(location.hash) : null;
+  access = location.hash ? keys(location.hash.split("&", 1)[0]) : null;
   version = "";
   dirty = false;
   busy = false;
@@ -94,7 +93,7 @@ export class Sync {
     this.schedule(0);
   }
 
-  changed() {
+  changed({ immediate = false } = {}) {
     if (!this.editable) return;
     const creating = !this.access;
     if (creating) {
@@ -103,12 +102,13 @@ export class Sync {
     }
     const queued = this.dirty;
     this.dirty = true;
+    this.immediate ||= creating || immediate;
     this.status("saving");
     // Interrupt only a long poll. Finish a write (or conflict resolution)
     // before exporting any newer edits made while it was in flight.
     this.watch?.abort();
     // Keep a bounded delay during continuous typing.
-    if (!queued || !this.timer) this.schedule(creating ? 0 : 350);
+    if (this.immediate || !queued || !this.timer) this.schedule(this.immediate ? 0 : 350);
   }
 
   schedule(delay) {
@@ -155,6 +155,8 @@ export class Sync {
     const signal = AbortSignal.timeout(30000);
     if (wait) this.watch = new AbortController();
     const response = await fetch(this.access.endpoint + query, {
+      // Allow tabs sharing a browser cache to long-poll independently.
+      cache: "no-store",
       signal: wait ? AbortSignal.any([signal, this.watch.signal]) : signal,
     });
     if (response.status === 204) return;
@@ -172,6 +174,7 @@ export class Sync {
     try {
       if (this.writing) {
         this.dirty = false;
+        this.immediate = false;
         await this.push();
       } else {
         await this.pull(true);
@@ -193,6 +196,6 @@ export class Sync {
       this.watch = null;
       this.writing = this.busy = false;
     }
-    this.schedule(delay || (this.dirty ? 300 : 0));
+    this.schedule(delay || (this.dirty && !this.immediate ? 300 : 0));
   }
 }

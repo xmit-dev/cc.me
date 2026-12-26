@@ -232,3 +232,338 @@ test("mobile formatting and sharing an initially empty document", options, async
   await page.waitForSelector("#error");
   assert.equal(await page.locator("#document").isVisible(), false);
 });
+
+test("checkbox shorthand, blank tasks and GFM lists keep their Markdown when toggled", options, async t => {
+  const page = await (await fixture(t))(url);
+  const press = key => page.keyboard.press(key);
+  await page.click("#add");
+  await page.keyboard.type("[]");
+  assert.equal(await page.inputValue(editor), "[ ] ");
+  await press("Enter");
+  await page.keyboard.type("[] Pack");
+  assert.equal(await page.inputValue(editor), "[ ] Pack");
+  await press("Shift+Enter");
+  await page.keyboard.type("[]Book");
+  assert.equal(await page.inputValue(editor), "[ ] Pack\n[ ] Book");
+  await page.click('[data-action="task"]');
+  assert.equal(await page.inputValue(editor), "[ ] Pack\nBook");
+  await page.click('[data-action="task"]');
+  assert.equal(await page.inputValue(editor), "[ ] Pack\n[ ] Book");
+  await press("Enter");
+  await page.keyboard.type("[x](https://example.com)");
+  await press("Enter");
+  const pasted = "Inline [] text\n```\n[] code\n[ ] code\n```\n\n- [x] Legacy\n[] New";
+  await page.fill(editor, pasted);
+  await press("Escape");
+  assert.equal(await page.locator("#tree a").innerText(), "x");
+  assert.equal(await page.getByRole("checkbox").count(), 5);
+  await page.getByRole("checkbox", { name: "Task 1" }).check();
+  await page.getByRole("checkbox", { name: "Legacy" }).uncheck();
+  await page.getByRole("checkbox", { name: "New" }).check();
+  await page.locator(content).last().click();
+  assert.equal(await page.inputValue(editor), pasted.replace("- [x]", "- [ ]").replace("[] New", "[x] New"));
+  await page.locator(content).first().click();
+  assert.equal(await page.inputValue(editor), "[x] ");
+  await page.fill(editor, "Existing note");
+  await press("Home");
+  await page.keyboard.type("[]");
+  assert.equal(await page.inputValue(editor), "[ ] Existing note");
+  await saved(page);
+});
+
+test("checking and unchecking update a sibling view tab and a focused editor live", options, async t => {
+  const open = await fixture(t);
+  const a = await open(url);
+  await a.click("#add");
+  await a.fill(editor, "- [ ] Pack");
+  await a.keyboard.press("Escape");
+  const { edit, view } = await links(a);
+
+  // The reader and the writer share Chromium's HTTP cache and poll the same URL.
+  const [reader] = await Promise.all([
+    a.context().waitForEvent("page"),
+    a.evaluate(link => { window.open(link, "_blank", "noopener"); }, view),
+  ]);
+  reader.setDefaultTimeout(7500);
+  await reader.waitForSelector("#tree input:disabled:not(:checked)");
+  const focused = await open(edit);
+  await focused.click(content);
+  await focused.keyboard.press("End");
+
+  for (const checked of [true, false]) {
+    await a.getByRole("checkbox", { name: "Pack" }).setChecked(checked);
+    await reader.waitForSelector("#tree input:disabled" + (checked ? ":checked" : ":not(:checked)"));
+    const expected = checked ? "- [x] Pack" : "- [ ] Pack";
+    await focused.waitForFunction(value => document.querySelector("#tree textarea:focus")?.value === value, expected);
+    assert.equal(await focused.locator(editor).evaluate(input => input.selectionStart), expected.length);
+  }
+});
+
+test("concurrent offline checks and unchecks merge without rewriting typed markers", options, async t => {
+  const open = await fixture(t);
+  const a = await open(url);
+  await a.click("#add");
+  await a.fill(editor, "[ ] Pack\n- [x] Book\n- [xx] Literal\n- [  ] Spaces");
+  await a.keyboard.press("Escape");
+  const { edit, view } = await links(a);
+  const b = await open(edit);
+  const reader = await open(view);
+  await Promise.all([a, b].map(async page => {
+    await page.context().setOffline(true);
+    await page.getByRole("checkbox", { name: "Pack" }).check();
+    await page.getByRole("checkbox", { name: "Book" }).uncheck();
+    await page.waitForSelector('#status[data-state="unsaved"]');
+  }));
+
+  // Force B to merge A's successful write with both local toggles.
+  await a.context().setOffline(false);
+  await saved(a);
+  await reader.getByRole("checkbox", { name: "Pack", checked: true }).waitFor();
+  await reader.getByRole("checkbox", { name: "Book", checked: false }).waitFor();
+  await b.context().setOffline(false);
+  await saved(b);
+  // A fresh tab checks the merged server snapshot, not either optimistic view.
+  const merged = await open(edit);
+  assert.equal(await merged.getByRole("checkbox").count(), 2);
+  await merged.click(content);
+  assert.equal(await merged.inputValue(editor), "[x] Pack\n- [ ] Book\n- [xx] Literal\n- [  ] Spaces");
+});
+
+test("filter paths, step through matches and restore folds", options, async t => {
+  const page = await (await fixture(t))(url);
+  const press = key => page.keyboard.press(key);
+  await page.click("#add");
+  await page.fill(editor, "Launch #June");
+  await press("Enter");
+  await page.fill(editor, "Design");
+  await press("Tab");
+  await press("Enter");
+  await page.fill(editor, "Draft @Sam");
+  await press("Tab");
+  await press("Enter");
+  await page.fill(editor, "Ship @Sam");
+  await press("Enter");
+  await page.fill(editor, "Unrelated");
+  await press("Escape");
+  await page.click("#add");
+  await page.fill(editor, "Other project @Sam");
+  await press("Escape");
+  await page.click("#fold-all");
+  const visible = () => page.locator("#tree .content:visible").allInnerTexts();
+  const folded = await visible();
+  assert.deepEqual(folded, ["Launch #June", "Other project @Sam"]);
+  await page.click("#find");
+  await page.fill("#query", "#june design @sam");
+  assert.deepEqual(await visible(), ["Launch #June", "Design", "Draft @Sam", "Ship @Sam"]);
+  assert.equal(await page.innerText("#matches"), "1 of 2");
+  await press("Enter");
+  assert.equal(await page.innerText(".found .content"), "Ship @Sam");
+  await page.click("#prev");
+  assert.equal(await page.innerText(".found .content"), "Draft @Sam");
+  await page.fill("#query", "design other");
+  assert.deepEqual(await visible(), []);
+  assert.equal(await page.innerText("#matches"), "No results");
+  await page.fill("#query", "");
+  assert.deepEqual(await visible(), folded);
+  await page.fill("#query", "ship");
+  await press("Escape");
+  assert.deepEqual(await visible(), folded);
+});
+
+test("complete tags in Markdown and in read-only search", options, async t => {
+  const open = await fixture(t);
+  const page = await open(url);
+  await page.click("#add");
+  await page.fill(editor, "@Ada @Alex #Café ada@example.org @ADA");
+  await page.keyboard.press("Enter");
+  await page.fill(editor, "Follow up @");
+  const choices = page.getByRole("option");
+  assert.deepEqual(await choices.allTextContents(), ["@Ada", "@Alex"]);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Tab");
+  assert.equal(await page.inputValue(editor), "Follow up @Alex ");
+  await page.keyboard.insertText("#ca");
+  await choices.first().click();
+  assert.equal(await page.inputValue(editor), "Follow up @Alex #Café ");
+  await page.keyboard.press("Escape");
+  const { view } = await links(page);
+  const viewer = await open(view);
+  await viewer.click("#find");
+  await viewer.fill("#query", "follow #");
+  await viewer.getByRole("option", { name: "#Café" }).waitFor();
+  await viewer.keyboard.press("Enter");
+  assert.equal(await viewer.inputValue("#query"), "follow #Café ");
+  assert.equal(await viewer.innerText("#matches"), "1 of 1");
+  await viewer.keyboard.insertText("@");
+  await viewer.keyboard.press("Escape");
+  assert.equal(await viewer.getByRole("listbox").count(), 0);
+  assert.ok(await viewer.isVisible("#query"));
+});
+
+test("only the active row is highlighted and outdent preserves order and caret", options, async t => {
+  const page = await (await fixture(t))(url, { colorScheme: "dark" });
+  const press = key => page.keyboard.press(key);
+  const highlights = () => page.locator("#tree .row").evaluateAll(rows => rows.flatMap((row, i) =>
+    getComputedStyle(row).backgroundColor === "rgba(0, 0, 0, 0)" ? [] : [i]));
+  await page.click("#add");
+  await page.fill(editor, "Parent");
+  await press("Enter");
+  await press("Tab");
+  await page.fill(editor, "Middle");
+  await press("Enter");
+  await page.fill(editor, "Last");
+  assert.deepEqual(await highlights(), [2]);
+  await press("ArrowUp");
+  await page.locator(editor).evaluate(el => el.setSelectionRange(1, 4, "backward"));
+  const y = (await page.locator(editor).boundingBox()).y;
+  await press("Shift+Tab");
+  assert.deepEqual(await page.locator(editor + ":focus").evaluate(el =>
+    [el.value, el.selectionStart, el.selectionEnd, el.selectionDirection]), ["Middle", 1, 4, "backward"]);
+  assert.ok(Math.abs((await page.locator(editor).boundingBox()).y - y) < 12);
+  assert.deepEqual(await highlights(), [1]);
+  await press("Escape");
+  assert.deepEqual(await page.locator(content).allInnerTexts(), ["Parent", "Middle", "Last"]);
+  assert.equal(await page.locator("#tree > li").count(), 2);
+  assert.deepEqual(await highlights(), []);
+  await press("Control+z");
+  assert.equal(await page.locator("#tree > li").count(), 1);
+});
+
+test("Delete and Backspace erase blank nodes without losing children", options, async t => {
+  const page = await (await fixture(t))(url);
+  const press = key => page.keyboard.press(key);
+  await page.click("#add");
+  await press("Backspace");
+  assert.equal(await page.locator(content).count(), 0);
+  await press("Enter");
+  await press("Enter");
+  await page.fill(editor, "Keep");
+  await press("Tab");
+  await press("ArrowUp");
+  await press("Delete");
+  assert.equal(await page.locator("#tree > li").count(), 1);
+  assert.equal(await page.inputValue(editor), "Keep");
+  assert.equal(await page.locator(editor).evaluate(el => el.selectionStart), 0);
+  await press("End");
+  await press("Enter");
+  await press("ArrowUp");
+  await press("Delete");
+  assert.equal(await page.inputValue(editor), "Keep");
+  assert.equal(await page.locator(content).count(), 1);
+  await press("Enter");
+  await press("Backspace");
+  assert.equal(await page.inputValue(editor), "Keep");
+  assert.equal(await page.locator(content).count(), 1);
+  await press("Shift+Enter");
+  await press("Delete");
+  assert.equal(await page.inputValue(editor), "Keep");
+  await page.fill(editor, "\nKeep");
+  await press("Control+Home");
+  await press("Backspace");
+  assert.equal(await page.inputValue(editor), "Keep");
+});
+
+test("Apple Option+Arrow stays native and Control+Shift+Arrow acts on branches", options, async t => {
+  const page = await (await fixture(t))(url);
+  await saved(page);
+  await page.addInitScript(() => Object.defineProperty(navigator, "platform", { value: "MacIntel" }));
+  await page.reload();
+  await page.click("#add");
+  await page.fill(editor, "First");
+  await page.keyboard.press("Enter");
+  await page.fill(editor, "Next item");
+  for (const key of ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]) {
+    for (const shiftKey of [true, false]) {
+      const native = await page.locator(editor).evaluate((el, init) =>
+        el.dispatchEvent(new KeyboardEvent("keydown", { ...init, altKey: true, cancelable: true, bubbles: true })),
+        { key, shiftKey });
+      assert.ok(native);
+    }
+  }
+  await page.keyboard.press("Control+Shift+ArrowUp");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await page.locator(content).allInnerTexts(), ["Next item", "First"]);
+  await page.locator("footer .help").click();
+  assert.match(await page.locator(".branch-keys").first().innerText(), /Ctrl Shift/);
+});
+
+test("read-only history preserves deleted Markdown and stays separate from live edits", options, async t => {
+  const open = await fixture(t);
+  const writer = await open(url);
+  await writer.click("#history-button");
+  assert.equal(await writer.innerText("#when"), "No edits yet");
+  await writer.keyboard.press("Escape");
+  await writer.fill("#title", "Earlier title");
+  await writer.keyboard.press("Enter");
+  await writer.fill(editor, "[ ] **Old task**");
+  await writer.keyboard.press("Escape");
+  await writer.locator(".bullet").click();
+  await writer.click('[data-action="delete"]');
+  const { view } = await links(writer);
+  const reader = await open(view, { viewport: { width: 360, height: 720 } });
+  await reader.click("#history-button");
+  assert.equal(await reader.innerText("#change"), "Deleted branch");
+  assert.equal(await reader.locator("#snapshot .content").count(), 0);
+  await reader.click("#earlier");
+  assert.equal(await reader.innerText("#snapshot strong"), "Old task");
+  assert.equal(await reader.locator("#snapshot input:disabled").count(), 1);
+  const [file] = await Promise.all([reader.waitForEvent("download"), reader.click("#download-version")]);
+  const { readFile } = await import("node:fs/promises");
+  assert.equal(await readFile(await file.path(), "utf8"), "# Earlier title\n\n- [ ] **Old task**\n");
+  await writer.fill("#title", "Current title");
+  await saved(writer);
+  await reader.waitForFunction(() => document.getElementById("title").value === "Current title");
+  assert.equal(await reader.innerText("#snapshot h3"), "Earlier title");
+  await reader.focus("#version");
+  await reader.keyboard.press("Home");
+  assert.equal(await reader.innerText("#snapshot h3"), "Untitled outline");
+  await reader.keyboard.press("Escape");
+  await reader.click("#history-button");
+  assert.equal(await reader.innerText("#snapshot h3"), "Current title");
+  await reader.keyboard.press("Escape");
+  assert.equal(await reader.locator(content).count(), 0);
+});
+
+test("tag links toggle path filters, support Back and share filtered read-only views", options, async t => {
+  const open = await fixture(t);
+  const page = await open(url);
+  const press = key => page.keyboard.press(key);
+  await page.click("#add");
+  await page.fill(editor, "Trip #Snow");
+  await press("Enter");
+  await press("Tab");
+  await page.fill(editor, "Pack @Zoë");
+  await press("Enter");
+  await page.fill(editor, "Book @Ali");
+  await press("Escape");
+  await page.click("#add");
+  await page.fill(editor, "Skip #Snowman `@code` [#link](https://example.com) a@example.org");
+  await press("Escape");
+  const tags = page.locator("#tree .tag");
+  assert.deepEqual(await tags.allTextContents(), ["#Snow", "@Zoë", "@Ali", "#Snowman"]);
+  const visible = p => p.locator("#tree .content:visible").allInnerTexts();
+  const base = page.url();
+  await tags.first().click();
+  await page.waitForSelector("#tree .tag.active");
+  assert.deepEqual(await visible(page), ["Trip #Snow"]);
+  await page.goBack();
+  await page.waitForSelector("#query", { state: "hidden" });
+  assert.equal((await visible(page)).length, 4);
+  await tags.nth(1).click();
+  await page.waitForSelector("#tree .tag.active");
+  assert.deepEqual(await visible(page), ["Trip #Snow", "Pack @Zoë"]);
+  await tags.first().click();
+  await page.waitForFunction(() => document.querySelectorAll(".tag.active").length === 2);
+  const { view, edit } = await links(page);
+  assert.ok(edit.startsWith(base + "&q="));
+  assert.equal(new URLSearchParams(new URL(view).hash.slice(1)).get("q"), "@Zoë #Snow");
+  const reader = await open(view);
+  assert.deepEqual(await visible(reader), ["Trip #Snow", "Pack @Zoë"]);
+  await reader.locator(".tag.active").first().click();
+  await reader.waitForFunction(() => document.querySelectorAll(".tag.active").length === 1);
+  await reader.locator(".tag.active").click();
+  await reader.waitForSelector("#query", { state: "hidden" });
+  assert.equal((await visible(reader)).length, 4);
+  assert.ok(!reader.url().includes("&q="));
+  assert.ok(await reader.isVisible("#mode"));
+});

@@ -35,10 +35,27 @@ Click a node to edit its source. Shift+Enter inserts a line break and Escape
 returns to the preview. Remote images appear as links so opening a shared
 outline won’t contact third parties.
 
-Enter splits a node. Tab and Shift+Tab indent and outdent. Drag a bullet to
-move the whole branch, or click it for the same controls on a touchscreen.
-Folding branches and searching are local to the tab. **More options** includes
-a Markdown download of the whole outline, including folded branches.
+Type `[]` at the start of a line to insert `[ ] `, or type `[x] ` for a
+completed task. Click the checkbox in the preview to toggle it for everyone.
+Standard GFM task lists work too.
+
+Enter splits a node. Tab and Shift+Tab indent and outdent. Outdenting preserves
+line order by nesting following siblings under the outdented node. Delete or
+Backspace removes a blank node and promotes its children. Drag a bullet to
+move a branch or click it for more controls. Alt+↑/↓ moves branches and
+Alt+←/→ folds and unfolds them. On Apple devices use Control+Shift in place
+of Alt so Option+Arrow remains available for text navigation.
+
+Search filters paths. Terms can match different nodes along the path from a
+root to a result. Type `@` or `#` in search or a node for tag suggestions,
+or click a tag in the preview to toggle its filter. The optional `&q=` field
+in the URL fragment includes the filter when sharing either link. Clearing it
+reveals the entire outline. No filter or tag index is sent to the server.
+
+**Version history** previews the encrypted Loro history locally and can
+download the selected version as Markdown. Earlier clients did not record
+timestamps and may have grouped several edits into a single revision. **More
+options** downloads the current outline, including folded and filtered nodes.
 
 **Share** offers a read-only link and an edit link. Keep the edit link to
 return later. There is no account or key recovery. Both links grant access to
