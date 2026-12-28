@@ -123,6 +123,7 @@ export class CallDevices {
       list.dataset.options = signature;
       list.replaceChildren(...options.map(([id, title]) => {
         const label = document.createElement("label"), radio = document.createElement("input");
+        label.className = "device-option";
         radio.type = "radio"; radio.name = kind; radio.value = id;
         label.append(radio, title);
         return label;

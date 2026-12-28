@@ -251,13 +251,23 @@ test("switching call devices keeps mute, deafen, camera quality and the active c
     await open("audioinput");
     const mic = menu("audioinput").getByRole("radio", { name: "Fake Audio Input 2", exact: true });
     const micId = await mic.getAttribute("value");
-    await mic.check();
-    await page.waitForFunction(id => {
-      const [old, next] = window.inputs.audio;
+    const switchedMic = (index, echoCancellation) => page.waitForFunction(({ index, id, echoCancellation }) => {
+      const old = window.inputs.audio[index - 1], next = window.inputs.audio[index];
       return old.readyState === "ended" && next?.getSettings().deviceId === id && !next.enabled &&
+        next.getSettings().echoCancellation === echoCancellation &&
         window.connections.some(pc => pc.getSenders().some(sender => sender.track === next));
-    }, micId);
+    }, { index, id: micId, echoCancellation });
+    await mic.check();
+    await switchedMic(1, true);
+    const echo = menu("audioinput").getByRole("checkbox", { name: "Echo cancellation" });
+    assert.ok(await echo.isChecked());
+    assert.deepEqual(await page.evaluate(() => window.inputs.audio.map(track => track.getConstraints().echoCancellation)), [true, true]);
+    await echo.uncheck();
+    await switchedMic(2, false);
     await page.evaluate(() => { window.rejectMic = true; });
+    await echo.click();
+    await page.locator("#media-error").filter({ hasText: /Could not change echo cancellation/ }).waitFor();
+    assert.equal(await echo.isChecked(), false);
     await menu("audioinput").getByRole("radio", { name: "Fake Audio Input 1", exact: true }).click();
     await page.locator("#media-error").filter({ hasText: /Could not switch microphone/ }).waitFor();
     assert.ok(await mic.isChecked());
@@ -311,11 +321,16 @@ test("switching call devices keeps mute, deafen, camera quality and the active c
     assert.ok(await page.locator("#voice-audio audio").evaluateAll(els => els.every(el => !el.muted)));
     await page.locator("#close-call-view").click();
     await page.locator("#leave-voice").click();
+    await page.reload();
     await page.locator("#join-voice").click();
     await page.waitForFunction(id => {
-      const latest = window.inputs.audio.at(-1);
-      return window.inputs.audio.length >= 3 && latest.readyState === "live" && latest.getSettings().deviceId === id;
+      const [mic] = window.inputs.audio;
+      return mic?.readyState === "live" && mic.getSettings().deviceId === id && mic.getSettings().echoCancellation === false;
     }, micId);
+    await open("audioinput");
+    assert.equal(await echo.isChecked(), false);
+    await echo.check();
+    await page.waitForFunction(() => window.inputs.audio[1]?.getSettings().echoCancellation === true);
     assert.ok(await page.locator("#deafen-voice").isVisible());
   } finally {
     await browser.close();

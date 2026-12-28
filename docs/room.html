@@ -65,7 +65,11 @@
                 <button type="button" class="call-button" id="mute-voice" aria-label="Mute microphone" aria-pressed="false" title="Mute microphone"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg></button>
                 <button type="button" class="device-arrow" id="audioinput-picker" popovertarget="audioinput-menu" aria-label="Microphone and computer audio" title="Microphone and computer audio"></button>
                 <div class="device-menu" popover id="audioinput-menu" aria-label="Microphone and computer audio" role="dialog">
-                  <fieldset><legend>Microphone</legend><div class="device-list"></div></fieldset>
+                  <fieldset>
+                    <legend>Microphone</legend>
+                    <div class="device-list"></div>
+                    <label class="device-option"><input type="checkbox" id="echo-cancellation" checked>Echo cancellation</label>
+                  </fieldset>
                   <button type="button" class="device-permission" hidden>Allow microphone access…</button>
                   <button type="button" id="share-audio">Share computer audio only…</button>
                 </div>

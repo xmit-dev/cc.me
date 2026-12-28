@@ -234,9 +234,13 @@ Emoji and nicknames are encrypted with the room key and saved with the message.
 Chat follows new messages at the bottom. Scroll up to read earlier posts,
 then use **Latest messages** to return.
 
-**Join call**
-enables the voice controls. Mute switches off your microphone and deafen silences
-incoming audio. **Hide video** pauses incoming cameras and shared screens. **Show video**
+**Join call** enables the voice controls. Mute switches off your microphone and
+deafen silences incoming audio. Rooms requests echo cancellation by default to
+reduce speaker audio picked up by your microphone. In supported browsers, use
+**Echo cancellation** in the microphone dropdown to change it across rooms.
+This setting leaves shared computer audio unchanged.
+
+**Hide video** pauses incoming cameras and shared screens. **Show video**
 resumes them. Click the camera icon to toggle your webcam. The default is
 360p (640 × 360). Use the dropdown arrow to choose 360p, 720p, or 1080p.
 The browser remembers your choice across rooms. **Share screen** opens the browser’s

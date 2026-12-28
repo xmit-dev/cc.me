@@ -175,6 +175,7 @@ export class RoomMedia {
   gallery = new Map();
   layout = "speaker";
   deafened = false;
+  echoCancellation = true;
   pending = new Set();
   generation = 0;
 
@@ -187,10 +188,14 @@ export class RoomMedia {
     this.output = this.devices.selected.audiooutput;
     this.quality = $("video-quality").querySelector("input[checked]").value;
     try {
+      this.echoCancellation = localStorage.getItem("cc.me echo cancellation") !== "false";
       const saved = localStorage.getItem("cc.me camera quality");
       if (Object.hasOwn(qualityOptions, saved)) this.quality = saved;
     } catch {}
     $("video-quality").querySelector(`[value="${this.quality}"]`).checked = true;
+    const echo = $("echo-cancellation");
+    echo.parentElement.hidden = !navigator.mediaDevices?.getSupportedConstraints?.().echoCancellation;
+    echo.onchange = () => this.setEchoCancellation(echo.checked);
     const dialog = $("call-dialog");
     for (const picker of [stageView.picker, callView.picker]) {
       picker.onchange = () => { this.selectedScreen = picker.value; this.render(); };
@@ -211,9 +216,10 @@ export class RoomMedia {
     $("media-error").textContent = "";
   }
 
-  async capture(kind, device, switching = false) {
+  async capture(kind, { device, echoCancellation } = {}) {
     if (!this.rtc.inCall || this.pending.has(kind)) return;
     const epoch = this.generation;
+    const switching = Boolean(this.rtc[kind]);
     const camera = kind === "camera";
     const input = camera ? "videoinput" : "audioinput";
     device ??= this.devices.selected[input];
@@ -222,7 +228,10 @@ export class RoomMedia {
     $("media-error").textContent = "";
     try {
       const capture = id => {
-        const constraints = camera ? videoConstraints(this.quality) : {};
+        const constraints = camera ? videoConstraints(this.quality) : {
+          // Only a live toggle requires an exact match. A saved preference must never block capture.
+          echoCancellation: echoCancellation === undefined ? this.echoCancellation : { exact: echoCancellation },
+        };
         if (id) constraints.deviceId = { exact: id };
         return navigator.mediaDevices.getUserMedia(camera ? { video: constraints } : { audio: constraints });
       };
@@ -239,8 +248,8 @@ export class RoomMedia {
       const track = media.getTracks()[0];
       if (!camera && previous) track.enabled = previous.getAudioTracks()[0].enabled;
       this.rtc[kind] = media;
-      const actual = track.getSettings().deviceId;
-      this.devices.remember(input, actual && device !== actual ? "" : device);
+      const settings = track.getSettings();
+      this.devices.remember(input, settings.deviceId && device !== settings.deviceId ? "" : device);
       previous?.getTracks().forEach(old => old.stop());
       track.onended = () => {
         if (this.rtc[kind] !== media) return;
@@ -248,7 +257,10 @@ export class RoomMedia {
         if (!camera) this.stopMeter();
         this.rtc.update();
       };
-      if (!camera) this.startMeter(media);
+      if (!camera) {
+        $("echo-cancellation").checked = settings.echoCancellation ?? echoCancellation ?? this.echoCancellation;
+        this.startMeter(media);
+      }
       this.devices.refresh();
     } catch (error) {
       if (switching) throw error;
@@ -290,11 +302,28 @@ export class RoomMedia {
     } else {
       const source = kind === "videoinput" ? "camera" : "stream";
       if (this.rtc[source]) {
-        await this.capture(source, id, true);
+        await this.capture(source, { device: id });
         return;
       }
     }
     if (epoch === this.generation) this.devices.remember(kind, id);
+  }
+
+  async setEchoCancellation(enabled) {
+    const epoch = this.generation;
+    if (this.rtc.stream) {
+      // Some browsers accept applyConstraints without changing the live mic's processing.
+      try { await this.capture("stream", { echoCancellation: enabled }); }
+      catch {
+        if (epoch !== this.generation) return;
+        $("echo-cancellation").checked = !enabled;
+        $("media-error").textContent = "Could not change echo cancellation.";
+        return;
+      }
+      if (epoch !== this.generation) return;
+    }
+    this.echoCancellation = enabled;
+    try { localStorage.setItem("cc.me echo cancellation", String(enabled)); } catch {}
   }
 
   routeAudio(player) {
@@ -526,6 +555,8 @@ export class RoomMedia {
     $("videoinput-picker").disabled = $("video-quality").disabled;
     $("videoinput-menu").querySelector("fieldset").disabled = $("video-quality").disabled;
     $("audioinput-picker").disabled = this.pending.has("stream");
+    $("audioinput-menu").querySelector("fieldset").disabled = this.pending.has("stream");
+    if (!rtc.stream) $("echo-cancellation").checked = this.echoCancellation;
 
     this.renderRoster(people);
 

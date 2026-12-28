@@ -62,9 +62,9 @@ button:disabled { opacity: .52; cursor: default; }
 .device-menu { position: fixed; inset: auto; margin: 0; width: min(16em, calc(100vw - .75em)); max-height: calc(100dvh - .75em); overflow: auto; padding: .4em; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: .5em; box-shadow: 0 .4em 1.25em #0003; text-align: start; }
 .device-menu fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
 .device-menu legend { padding: .25em .6em .4em; font: 600 .75em system-ui, sans-serif; color: var(--muted); }
-.device-list label { display: flex; align-items: center; gap: .6em; padding: .4em .6em; border-radius: .3em; font: .875em system-ui, sans-serif; overflow-wrap: anywhere; cursor: pointer; }
-.device-list label:hover, .device-list label:focus-within { background: var(--soft); }
-.device-list input { flex: none; width: 1em; height: 1em; margin: 0; accent-color: var(--blue); }
+.device-option { display: flex; align-items: center; gap: .6em; padding: .4em .6em; border-radius: .3em; font: .875em system-ui, sans-serif; overflow-wrap: anywhere; cursor: pointer; }
+.device-option:hover, .device-option:focus-within { background: var(--soft); }
+.device-option input { flex: none; width: 1em; height: 1em; margin: 0; accent-color: var(--blue); }
 .device-menu .quality-options { border-top: 1px solid var(--border); margin-top: .4em; padding-top: .3em; }
 .quality-options legend { float: left; width: 100%; }
 .quality-options > div { display: flex; clear: both; gap: .2em; padding: 0 .2em .2em; }
