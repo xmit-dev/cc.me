@@ -1,4 +1,6 @@
 import { DOMPurify, marked } from "./vendor.js";
+import { EmojiRenderer } from "./shortcodes.js";
+import { chatCompletion } from "./workspace.js";
 import * as wire from "./rtc.js";
 import { emojiValue, reactionButton, rememberReaction } from "./reactions.js";
 import { nicknameCodes } from "./access.js";
@@ -299,9 +301,10 @@ export class RoomChat {
       submit.disabled = editor.pending || editor.stale || (!deleting && !input.value.trim());
     }
     input.oninput = update;
+    const completion = chatCompletion(input, form.querySelector("#edit-options"));
     cancel.onclick = () => editor.close(true);
     form.onkeydown = event => {
-      if (event.isComposing || editor.pending) return;
+      if (event.isComposing || editor.pending || completion.key(event)) return;
       if (event.key === "Escape") { event.preventDefault(); editor.close(true); }
       if (event.target === input && event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
@@ -397,7 +400,7 @@ export class RoomChat {
     nickname.onblur = nickname.onpointerleave = () => {
       if (!nickname.matches(":focus, :hover")) nickname.classList.remove("expanded");
     };
-    const body = DOMPurify.sanitize(marked.parse(message[1], { breaks: true }), {
+    const body = DOMPurify.sanitize(marked.parse(message[1], { breaks: true, renderer: new EmojiRenderer() }), {
       RETURN_DOM_FRAGMENT: true,
       ALLOWED_TAGS: ["p", "br", "strong", "em", "del", "blockquote", "ul", "ol", "li", "pre", "code", "a", "img", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "table", "thead", "tbody", "tr", "th", "td"],
       ALLOWED_ATTR: ["href", "src", "alt", "title", "start"],

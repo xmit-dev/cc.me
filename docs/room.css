@@ -397,9 +397,19 @@ dialog label, #join-room label { display: block; font-size: .8em; font-weight: 6
 .room-divider[aria-orientation=vertical].collapsed { width: 2.1em; }
 .resizing { user-select: none; }
 .composer { position: relative; }
-#nick-options { position: absolute; left: 0; bottom: calc(100% + .25em); z-index: 3; min-width: 12em; max-width: 100%; max-height: min(17em,30dvh); overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: .5em; padding: .25em; box-shadow: 0 .3em 1.25em #0003; font: .8em var(--mono); }
-#nick-options [role=option] { padding: .5em .6em; overflow-wrap: anywhere; cursor: pointer; border-radius: .25em; }
-#nick-options [aria-selected=true], #nick-options [role=option]:hover { background: var(--tint); color: var(--blue); }
+#nick-options { position: absolute; left: 0; bottom: calc(100% + .25em); z-index: 3; min-width: 12em; }
+#edit-options { width: fit-content; margin-top: .25em; }
+@supports (position-area: bottom) {
+  .message-editor textarea { anchor-name: --edit-message; }
+  #edit-options {
+    position: fixed; position-anchor: --edit-message; position-area: bottom span-right;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    position-visibility: anchors-visible; z-index: 3; margin-block: .25em;
+  }
+}
+:is(#nick-options, #edit-options) { max-width: 100%; max-height: min(17em,30dvh); overflow: auto; overscroll-behavior: contain; background: var(--surface); border: 1px solid var(--border); border-radius: .5em; padding: .25em; box-shadow: 0 .3em 1.25em #0003; font: .8rem var(--mono); }
+:is(#nick-options, #edit-options) [role=option] { padding: .5em .6em; overflow-wrap: anywhere; cursor: pointer; border-radius: .25em; }
+:is(#nick-options, #edit-options) :is([aria-selected=true], [role=option]:hover) { background: var(--tint); color: var(--blue); }
 #call-dialog { position: fixed; inset: 0; margin: 0; width: 100%; height: 100%; height: 100dvh; max-width: none; max-height: none; padding: 0; border: 0; border-radius: 0; overflow: hidden; background: #141923; }
 #call-surface { position: relative; width: 100%; height: 100%; background: #141923; }
 .call-window-actions { display: flex; gap: .25em; position: absolute; z-index: 3; top: max(.5em,env(safe-area-inset-top)); right: max(.5em,env(safe-area-inset-right)); }

@@ -21,13 +21,14 @@ function caretRect(root, offset) {
   for (let part = walker.nextNode(); part; part = walker.nextNode()) {
     const start = mirror ? next : part.sourceOffset;
     if (start == null) continue;
-    next = start + part.length;
+    next = part.sourceEnd ?? start + part.length;
     const pos = Math.max(start, Math.min(offset, next));
     const distance = Math.abs(pos - offset);
     if (distance > nearest) break;
     nearest = distance;
     node = part;
     index = pos - start;
+    if (part.sourceEnd != null) index = index < next - pos ? 0 : part.length;
     if (offset < next) break;
   }
   if (node) {

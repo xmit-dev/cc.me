@@ -1282,6 +1282,41 @@ test("missing and unsupported Markdown image destinations stay inert", options, 
   assert.match(await page.innerText(content), /Missing/);
 });
 
+test("emoji completion keeps Markdown source and previews preserve code, URLs and author offsets", options, async t => {
+  const page = await (await fixture(t))(url);
+  await page.click("#add");
+  await page.fill(editor, "```\n:smi");
+  await page.keyboard.press("Tab");
+  assert.equal(await page.inputValue(editor), "```\n  :smi");
+  await page.fill(editor, ":heart:");
+  await page.keyboard.press("Home");
+  await page.keyboard.type(":smi");
+  await page.getByRole("option", { name: "😄 :smile:" }).click();
+  assert.equal(await page.inputValue(editor), ":smile::heart:");
+
+  const href = "https://example.com/:heart:";
+  const source = [
+    ":smile: **:heart:** :+1: after :no_such_emoji: `:wave:` [link](" + href + ")",
+    "", "```", ":smile:", "```",
+  ].join("\n");
+  await page.fill(editor, source);
+  await page.keyboard.press("Escape");
+  async function check(root) {
+    assert.equal(await page.textContent(root + " p"), "😄 ❤️ 👍 after :no_such_emoji: :wave: link");
+    assert.equal(await page.getAttribute(root + " a", "href"), href);
+    assert.equal(await page.textContent(root + " pre code"), ":smile:\n");
+    const after = page.locator(root + " mark[data-author]").filter({ hasText: "after" });
+    assert.equal(await after.evaluate(mark => mark.firstChild.sourceOffset + mark.textContent.indexOf("after")),
+      source.indexOf("after"));
+  }
+  await check(content);
+  await page.click("#history-button");
+  await check("#snapshot .content");
+  await page.keyboard.press("Escape");
+  await page.click(content + " strong");
+  assert.equal(await page.inputValue(editor), source);
+});
+
 test("only labeled code fences are highlighted in the live outline and history", options, async t => {
   const page = await (await fixture(t))(url);
   const source = 'const tag = "<img onerror=alert(1)> #code";';

@@ -53,6 +53,7 @@ test("MediaWiki exports the full tree and the selected historical version on a r
       "4. Four\n5. Five", "- [ ] One\n- [x] Two",
       "| A | B |\n|---|---|\n| 1 | 2 |",
       "![Alt](https://example.com/image.jpg) [test](https://example.com/]{{target}})",
+      ":wave: `:wave:` <https://example.com/:wave:>",
     ];
     return mediaWiki("{{Title}}", notes.map(text => ({ meta: { text }, children: [] })));
   });
@@ -64,6 +65,7 @@ test("MediaWiki exports the full tree and the selected historical version on a r
   assert.match(wiki, /<table class="wikitable"><tr><th>A<\/th>/);
   assert.match(wiki, /\[https:\/\/example\.com\/image\.jpg Alt\]/);
   assert.match(wiki, /%5d%7b%7btarget%7d%7d test\]/i);
+  assert.ok(wiki.includes("👋 <code><nowiki>:wave:</nowiki></code> [https://example.com/:wave: https://example.com/:wave:]"));
 
   const exported = await page.evaluate(async () => {
     const { outlineMarkdown } = await import("/outline/markdown.js");

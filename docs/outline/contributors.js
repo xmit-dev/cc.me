@@ -241,33 +241,37 @@ export function highlight(root, source, delta, contributors) {
   let offset = 0, index = 0, end = 0, person;
   for (const part of parts) {
     if (!part.length || (part.data === "\n" && !part.parentElement?.closest("pre"))) continue;
-    let start = source.indexOf(part.data, offset);
+    const shortcode = part.parentElement?.classList.contains("emoji") && part.parentElement.title;
+    const raw = shortcode || part.data;
+    let start = source.indexOf(raw, offset);
     if (start < 0) {
       // Marked adds whitespace around list items and at the end of code.
-      const trimmed = part.data.trim();
+      const trimmed = raw.trim();
       if (!trimmed) continue;
       start = source.indexOf(trimmed, offset);
       if (start < 0) continue;
-      start = Math.max(offset, start - part.data.indexOf(trimmed));
+      start = Math.max(offset, start - raw.indexOf(trimmed));
     }
-    offset = Math.min(source.length, start + part.length);
+    offset = Math.min(source.length, start + raw.length);
     while (start < offset) {
       while (end <= start && index < runs.length) {
         const run = runs[index++];
         end += run.length;
         person = run.person;
       }
-      const stop = Math.min(offset, end);
+      // An emoji is atomic even when several authors typed its shortcode.
+      const stop = shortcode ? offset : Math.min(offset, end);
       if (stop <= start) break;
-      const node = document.createTextNode(part.data.slice(0, stop - start));
+      const node = document.createTextNode(shortcode ? part.data : part.data.slice(0, stop - start));
       node.sourceOffset = start;
-      if (person) {
+      if (shortcode) node.sourceEnd = stop;
+      if (person && stop <= end) {
         const mark = document.createElement("mark");
         identify(mark, person);
         mark.append(node);
         part.before(mark);
       } else part.before(node);
-      part.deleteData(0, stop - start);
+      part.deleteData(0, node.length);
       start = stop;
     }
     if (!part.length) part.remove();

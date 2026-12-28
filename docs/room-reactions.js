@@ -1,4 +1,5 @@
 import { groups } from "./emoji.js";
+import { shortcode } from "./shortcodes.js";
 
 const quick = new Map([
   ["👍", "Thumbs up"], ["❤️", "Heart"], ["😂", "Laugh"], ["🎉", "Celebrate"],
@@ -28,13 +29,13 @@ function normalize(text) {
 }
 
 const searchIndex = entries.map(([glyph, name, keywords = ""]) => {
-  const aliases = keywords.split(" ").map(normalize);
+  const aliases = keywords.split(/[ ,]/).map(normalize);
   const title = normalize(name);
   return { glyph, title, aliases, text: [title, ...aliases, normalize(quick.get(glyph) || "")].join(" ") };
 });
 
 function search(query) {
-  const glyph = emojiValue(query);
+  const glyph = emojiValue(query) || shortcode(query);
   if (glyph) return [glyph];
   const text = normalize(query);
   if (!text) return [];

@@ -1,4 +1,5 @@
 import { DOMPurify, marked } from "/rooms/vendor.js";
+import { EmojiRenderer } from "/rooms/shortcodes.js";
 import hljs from "./highlight-11.11.1/common.js";
 
 const startsLine = (source, offset) => offset === 0 || source[offset - 1] === "\n";
@@ -162,7 +163,12 @@ export function expandTasks(editor, event, id) {
   }
 }
 
-class OutlineRenderer extends marked.Renderer {
+class OutlineRenderer extends EmojiRenderer {
+  // Keep the original token for mapping contributor marks and caret positions.
+  emoji(glyph, code) {
+    return `<span class="emoji" title="${code}">${glyph}</span>`;
+  }
+
   code(token) {
     const language = token.lang?.trim().split(/\s+/, 1)[0].toLowerCase();
     if (!language || !hljs.getLanguage(language)) return super.code({ text: token.text });

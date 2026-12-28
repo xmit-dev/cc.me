@@ -46,6 +46,11 @@ Type `[]` at the start of a line to insert `[ ] `, or type `[x] ` for a
 completed task. Click the checkbox in the preview to toggle it for everyone.
 Standard GFM task lists work too.
 
+Start typing an emoji name like `:smi` in a node. Use ↑ and ↓ to choose,
+then Tab or Enter to complete `:smile:`. Previews, history and MediaWiki
+downloads show 😄. Editing and Markdown downloads keep the shortcode.
+Wrap a shortcode in backticks or escape the first colon to show it literally.
+
 Enter splits a node. Tab and Shift+Tab indent and outdent. Press Shift+Tab
 on a top-level bullet or choose **Remove bullet** from its menu to make a
 level 0 paragraph. Enter continues with another paragraph. Tab or **Add
@@ -235,6 +240,11 @@ introduced remain readable.
 
 Drag the divider beside message authors to resize the nickname column. It starts
 at 12 characters. Double-click the divider to reset it.
+
+Type emoji shortcodes such as `:wave:` or `:+1:` in a message or edit.
+Start with `:wa` to see suggestions. Use ↑ and ↓ to choose, then Tab or
+Enter to complete. Sent messages show the emoji and editing reveals the
+original Markdown. Code spans and code blocks keep shortcodes literal.
 
 Use the smile button on a message or video to browse emoji by category or
 search by name, glyph, or shortcode such as `:+1:`. The picker remembers your

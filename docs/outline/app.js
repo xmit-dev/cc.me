@@ -783,6 +783,7 @@ editor.onkeydown = event => {
 function clickOffset(content, event) {
   const caret = document.caretPositionFromPoint?.(event.clientX, event.clientY);
   if (!caret || !content.contains(caret.offsetNode) || caret.offsetNode.sourceOffset == null) return;
+  if (caret.offset && caret.offsetNode.sourceEnd != null) return caret.offsetNode.sourceEnd;
   return caret.offsetNode.sourceOffset + caret.offset;
 }
 

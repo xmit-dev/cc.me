@@ -1,3 +1,5 @@
+import { emojiSuggestions, shortcode } from "./shortcodes.js";
+
 const $ = id => document.getElementById(id);
 
 // Keep the handle reachable at either limit.
@@ -175,16 +177,23 @@ export function workspacePanels(changed) {
 }
 
 // @ opens the roster. Tab also completes an unadorned IRC-style nickname prefix.
-export function nicknameCompletion(input, list, roster) {
-  let matches = [], active = 0, range, bare = false;
+export function chatCompletion(input, list, roster) {
+  let matches = [], active = 0, range, bare = false, emoji;
   function close() {
-    list.hidden = true; matches = []; bare = false;
+    list.hidden = true; matches = []; bare = false; emoji = null;
+    input.ariaExpanded = "false";
     list.replaceChildren();
     input.removeAttribute("aria-activedescendant");
   }
+  function insert(value, start, end) {
+    if (input.value.length - (end - start) + value.length > input.maxLength) return close();
+    input.setRangeText(value, start, end, "end");
+    close(); input.focus(); input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
   function accept(i) {
     const name = matches[i];
-    if (!name || !range) return;
+    if (!name) return;
+    if (emoji) return insert(name + (emoji.end === input.value.length ? " " : ""), emoji.start, emoji.end);
     const [start, caret, prefix] = range;
     const after = input.value.slice(caret);
     // Complete the current word at the caret while preserving adjacent punctuation.
@@ -193,10 +202,7 @@ export function nicknameCompletion(input, list, roster) {
     const next = input.value.slice(end);
     const space = /^[\s.,!?;:)\]]/u.test(next) ? "" : " ";
     const suffix = bare && start === 0 && !next.startsWith(":") ? ":" + space : space;
-    const value = (bare ? "" : "@") + name + suffix;
-    if (input.value.length - (end - start) + value.length > input.maxLength) return close();
-    input.setRangeText(value, start, end, "end");
-    close(); input.focus(); input.dispatchEvent(new Event("input", { bubbles: true }));
+    insert((bare ? "" : "@") + name + suffix, start, end);
   }
   function select(i) {
     active = (i + matches.length) % matches.length;
@@ -206,6 +212,9 @@ export function nicknameCompletion(input, list, roster) {
   }
   function update(allowBare = false) {
     if (document.activeElement !== input || input.selectionStart !== input.selectionEnd) return close();
+    emoji = emojiSuggestions(input);
+    if (emoji) return show(emoji.choices);
+    if (!roster) return close();
     const caret = input.selectionStart;
     const prefix = input.value.slice(0, caret);
     const mention = /(?:^|\s)@([^@\s]*)$/u.exec(prefix);
@@ -217,21 +226,28 @@ export function nicknameCompletion(input, list, roster) {
     const start = caret - word[1].length - (mention ? 1 : 0);
     range = [start, caret, word[1]];
     bare = !mention;
-    if (!list.hidden && names.length === matches.length && names.every((n,i) => n === matches[i])) return;
+    show(names);
+  }
+  function show(names) {
+    const label = emoji ? "Emoji suggestions" : "Nickname suggestions";
+    if (list.ariaLabel === label && names.length === matches.length && names.every((n,i) => n === matches[i])) return;
+    list.ariaLabel = label;
     matches = names;
     list.replaceChildren(...names.map((n,i) => {
-      const el = document.createElement("div"); el.id = "nick-option-" + i; el.setAttribute("role", "option");
-      el.textContent = n; el.onpointerdown = e => e.preventDefault(); el.onclick = () => accept(i); return el;
+      const el = document.createElement("div"); el.id = list.id + "-" + i; el.setAttribute("role", "option");
+      el.textContent = emoji ? shortcode(n) + " " + n : n;
+      el.onpointerdown = e => e.preventDefault(); el.onclick = () => accept(i); return el;
     }));
+    input.ariaExpanded = "true";
     list.hidden = false; select(0);
   }
   input.addEventListener("input", e => e.isComposing ? close() : update());
   input.addEventListener("click", () => update());
   input.addEventListener("blur", close);
   input.addEventListener("keyup", e => { if (["ArrowLeft","ArrowRight","Home","End"].includes(e.key)) update(); });
-  return { close, refresh() { if (!list.hidden) update(bare); }, key(e) {
+  return { close, refresh() { if (!list.hidden && !emoji) update(bare); }, key(e) {
     if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
-    if (list.hidden && e.key === "Tab") {
+    if (roster && list.hidden && e.key === "Tab") {
       update(true);
       if (list.hidden) return false;
       e.preventDefault();

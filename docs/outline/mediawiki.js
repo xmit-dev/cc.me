@@ -1,4 +1,5 @@
 import { marked } from "/rooms/vendor.js";
+import { replaceShortcodes } from "/rooms/shortcodes.js";
 import { outlineText, taskMarkdown } from "./markdown.js";
 
 // Escape wiki markup in literal text, including templates and signatures.
@@ -10,7 +11,7 @@ function literal(value, newline = "<br />") {
 }
 
 function link(token) {
-  const label = render(token.tokens);
+  const label = token.autolink ? literal(token.text) : render(token.tokens);
   const target = token.href.trim();
   if (!/^(?:https?:\/\/|mailto:)/i.test(target) || !URL.canParse(target)) return label;
   // A URL containing ] or a space must not be able to end the link.
@@ -25,7 +26,7 @@ function render(tokens) {
       case "text":
         if (token.tokens) return render(token.tokens);
         // Keep named Markdown entities such as &amp; and the blank task's &nbsp;.
-        return literal(token.text).replace(/&amp;([a-z][a-z0-9]*;)/gi, "&$1");
+        return literal(token.escaped ? token.text : replaceShortcodes(token.text)).replace(/&amp;([a-z][a-z0-9]*;)/gi, "&$1");
       case "escape": case "html": return literal(token.text);
       case "br": return "<br />";
       case "space": return "<br /><br />";

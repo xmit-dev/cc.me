@@ -1,4 +1,5 @@
 import { codeLineStarts } from "./markdown.js";
+import { emojiSuggestions, shortcode } from "/rooms/shortcodes.js";
 
 const $ = selector => document.querySelector(selector);
 const lower = value => value.normalize().toLowerCase();
@@ -157,11 +158,11 @@ export function setupSearch({ list, query, rows, render, editor }) {
     if (restoreFocus) $("#find").focus();
   }
   $("#dismiss").onclick = dismiss;
-  setupTags(query, editor, rows);
+  setupSuggestions(query, editor, rows);
   return { search, dismiss, restoreFilter };
 }
 
-function setupTags(query, editor, rows) {
+function setupSuggestions(query, editor, rows) {
   const menu = $("#tag-options");
   let field, selected, start, end;
 
@@ -191,15 +192,11 @@ function setupTags(query, editor, rows) {
     selected.scrollIntoView({ block: "nearest" });
   }
 
-  function suggest(event) {
-    close();
-    const input = event.target;
-    const caret = input.selectionStart;
-    if (event.isComposing || caret !== input.selectionEnd) return;
+  function tagSuggestions(input, caret) {
     const prefix = input.value.slice(0, caret).match(/(?<![\p{L}\p{M}\p{N}_@#/.])[@#][\p{L}\p{M}\p{N}_-]*$/u);
     if (!prefix || (input === editor && codeLineStarts(input.value, caret))) return;
-    start = prefix.index;
-    end = caret + input.value.slice(caret).match(/^[\p{L}\p{M}\p{N}_-]*/u)[0].length;
+    const start = prefix.index;
+    const end = caret + input.value.slice(caret).match(/^[\p{L}\p{M}\p{N}_-]*/u)[0].length;
     const needle = lower(prefix[0]);
     const choices = new Map();
     for (const li of rows.values()) {
@@ -211,13 +208,27 @@ function setupTags(query, editor, rows) {
       }
     }
     if (!choices.size || (choices.size === 1 && choices.has(needle))) return;
+    return { start, end, choices: [...choices.values()].sort((a, b) => a.localeCompare(b)) };
+  }
+
+  function suggest(event) {
+    close();
+    const input = event.target;
+    const caret = input.selectionStart;
+    if (event.isComposing || caret !== input.selectionEnd) return;
+    const emoji = input === editor && emojiSuggestions(input);
+    const suggestions = emoji || tagSuggestions(input, caret);
+    if (!suggestions) return;
+    ({ start, end } = suggestions);
     field = input;
+    menu.ariaLabel = emoji ? "Emoji suggestions" : "Tags in this outline";
     menu.replaceChildren();
-    for (const label of [...choices.values()].sort((a, b) => a.localeCompare(b))) {
+    for (const label of suggestions.choices) {
       const option = document.createElement("div");
       option.role = "option";
       option.id = "tag-" + menu.children.length;
-      option.textContent = label;
+      option.dataset.value = label;
+      option.textContent = emoji ? shortcode(label) + " " + label : label;
       menu.append(option);
     }
     menu.hidden = false;
@@ -230,7 +241,7 @@ function setupTags(query, editor, rows) {
     const input = field;
     close();
     const space = end === input.value.length ? " " : "";
-    input.setRangeText(option.textContent + space, start, end, "end");
+    input.setRangeText(option.dataset.value + space, start, end, "end");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   }
 

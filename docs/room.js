@@ -1,5 +1,5 @@
 import { droppedFiles, pickedFiles } from "./folders.js";
-import { workspacePanels, nicknameCompletion } from "./workspace.js";
+import { workspacePanels, chatCompletion } from "./workspace.js";
 import { VideoBroker } from "./broker.js";
 import { RoomMedia } from "./media.js";
 import { RoomTitle } from "./title.js";
@@ -118,7 +118,7 @@ const panels = workspacePanels(() => {
   $("unread").textContent = unread || "";
   $("unread").hidden = !unread;
 });
-const completion = nicknameCompletion($("chat-message"), $("nick-options"), () =>
+const completion = chatCompletion($("chat-message"), $("nick-options"), () =>
   Array.from(room?.rtc.peers.values() || []).filter(peer => peer.ready && peer.nickname).map(peer => peer.nickname)
 );
 

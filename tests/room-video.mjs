@@ -718,6 +718,45 @@ test("an encrypted relay disconnect retries automatically while voice stays join
   }
 });
 
+test("chat completes emoji in messages and edits and preserves the Markdown source", {
+  skip: !process.env.ROOMS_VIDEO_TEST_URL,
+}, async t => {
+  const { url, browser } = await videoFixture();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(7500);
+  await page.goto(url.href);
+  const input = page.locator("#chat-message");
+  const menu = page.getByRole("listbox", { name: "Emoji suggestions" });
+  await input.fill("Great :smi");
+  assert.equal(await menu.locator('[aria-selected="true"]').textContent(), "😄 :smile:");
+  await input.press("ArrowDown");
+  await input.press("ArrowUp");
+  await input.press("Enter");
+  assert.equal(await input.inputValue(), "Great :smile: ");
+  assert.equal(await page.locator(".chat-line").count(), 0);
+  await input.pressSequentially(":rocket:");
+  assert.ok(await menu.isHidden());
+  await input.press("Enter");
+  const row = page.locator(".chat-line");
+  assert.equal(await row.locator(".message-body p").textContent(), "Great 😄 🚀");
+
+  await row.hover();
+  await row.locator(".edit-message").click();
+  const edit = row.locator("textarea");
+  assert.equal(await edit.inputValue(), "Great :smile: :rocket:");
+  await edit.fill(":thumbsu");
+  await edit.press("Tab");
+  assert.equal(await edit.inputValue(), ":thumbsup: ");
+  const source = ":thumbsup: :+1::-1: **:heart:** :joy: :unknown: \\:wave: `:wave:` [link](https://example.com/:wave:)";
+  await edit.fill(source);
+  await edit.press("Enter");
+  await row.locator(".edited-mark").waitFor();
+  await page.reload();
+  assert.equal(await row.locator(".message-body p").innerText(), "👍 👍👎 ❤️ 😂 :unknown: :wave: :wave: link(edited)");
+  assert.equal(await row.locator(".message-body a").getAttribute("href"), "https://example.com/:wave:");
+});
+
 test("reaction search resolves shortcodes and remembers the selected variant across reloads", {
   skip: !process.env.ROOMS_VIDEO_TEST_URL,
 }, async () => {
@@ -733,7 +772,7 @@ test("reaction search resolves shortcodes and remembers the selected variant acr
       await row.hover();
       await row.getByRole("button", { name: "React to message" }).click();
     }
-    for (const [query, emoji] of [[":+1:", "👍"], ["🧑🏾‍🚀", "🧑🏾‍🚀"]]) {
+    for (const [query, emoji] of [[":smile:", "😄"], [":+1:", "👍"], ["🧑🏾‍🚀", "🧑🏾‍🚀"]]) {
       await open();
       const search = picker.getByRole("searchbox");
       await search.fill(query);
@@ -742,7 +781,7 @@ test("reaction search resolves shortcodes and remembers the selected variant acr
     }
     await page.reload();
     await open();
-    assert.deepEqual(await picker.locator("section button").allTextContents(), ["🧑🏾‍🚀", "👍"]);
+    assert.deepEqual(await picker.locator("section button").allTextContents(), ["🧑🏾‍🚀", "👍", "😄"]);
   } finally {
     await browser.close();
   }
