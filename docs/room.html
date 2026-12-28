@@ -209,6 +209,10 @@
                     </details>
                   </div>
                 </div>
+                <div id="file-batch" hidden>
+                  <label><input id="select-files" type="checkbox" aria-describedby="selection-size" /><span id="selection-size"></span></label>
+                  <button type="button" class="button primary" id="batch-action" aria-describedby="selection-size"><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg><span id="batch-label"></span></button>
+                </div>
                 <ul id="shared-files" class="file-list" aria-label="Shared files"></ul>
                 <button type="button" id="more-files" class="text-action" hidden>Show more files</button>
                 <p id="no-files"></p>

@@ -193,13 +193,22 @@ each file with its relative path, including files in nested folders. Keep the
 sharing tab open while others download. Type in the Files panel to search
 the full list by filename or path. Press `/` to focus search and Escape to clear it.
 
-**Shared files** lists each offer once. **Downloads** shows files you requested.
+**Shared files** lists each offer once. Choose **Download all** or check individual
+files and choose **Download selected**. Shift-click a checkbox to select a range.
+Search first to narrow the list, then choose **Download matches**. Bulk downloads
+include results beyond **Show more** and skip your own shares and files you
+already requested. Changing the search clears the selection.
+
+**Downloads** shows your queue. If the browser offers a folder picker, choose
+one folder for the batch. Rooms keeps nested folders together and numbers
+conflicting names. Individual downloads still offer a file picker when available.
+Otherwise, files go into temporary browser storage. Once they’re ready, choose
+**Save all as ZIP**, select a subset to save together, or use **Save** on one file.
+Rooms builds the ZIP locally and leaves the original files available.
+
 **Uploads** shows transfers to other people and who received each file.
-The transfer manager queues downloads
-and streams them to disk. Browsers with a save picker write directly to the
-chosen file. Other supported browsers use temporary browser storage and offer a
-Save link when the transfer finishes. Available disk space and browser storage
-quota determine the size that fits. The sender sees bytes acknowledged by the
+The transfer manager streams downloads to disk. Available disk space and browser
+storage quota determine the size that fits. The sender sees bytes acknowledged by the
 recipient, transfer speed, pauses, and delivery. Downloads resume after a
 disconnect when the file is offered again. The browser saves checkpoints
 locally for reloads and verifies the saved prefix before appending. Clear a
@@ -328,6 +337,12 @@ and closes the current calls. Remaining members can rejoin with fresh tickets.
 The browser SDK and encryption worker in `docs/livekit` are the published
 `dist/livekit-client.esm.mjs` and `dist/livekit-client.e2ee.worker.js` from
 `livekit-client@2.26.3`, served locally with the package license.
+
+### Testing Rooms
+
+To test batch downloads with Playwright Core and Chromium, point
+`ROOMS_DOWNLOAD_TEST_URL` at a local `/rooms` page and run
+`node --test tests/room-downloads.mjs`.
 
 For a local encrypted-video regression run, point `ROOMS_VIDEO_TEST_URL` at
 a broker-enabled local `/rooms` page and run `node --test tests/room-video.mjs`

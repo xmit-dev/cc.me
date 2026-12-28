@@ -85,6 +85,9 @@ export class Partial {
     this.handle = r.handle || await (await diskDirectory()).getFileHandle(r.key, { create: true });
     const file = await this.handle.getFile();
     if (file.size < r.offset) throw new Error("The saved partial file was shortened. Discard it to start again.");
+    // A folder batch reserves new files up front. Someone may write to one
+    // before its turn in the queue, including while this tab is closed.
+    if (r.savedPath && file.size > r.offset) throw new Error("The destination changed. Cancel and download again to keep both files.");
     this.offset = r.offset;
     this.nextCheckpoint = Math.max(8 * 1024 ** 2, 4 * this.offset);
     await persist(r);

@@ -7,6 +7,12 @@ import { droppedFiles, pickedFiles } from "../docs/room-folders.js";
 const blockSize = 1024 * 1024;
 const chunk = new ArrayBuffer(16 * 1024);
 
+test("a queued folder download leaves new content at its reserved path alone", async () => {
+  const handle = { getFile: async () => new File(["other content"], "notes.txt") };
+  const partial = new Partial({ handle, savedPath: "notes.txt", offset: 0 });
+  await assert.rejects(partial.open(), /destination changed/);
+});
+
 test("resumed disk writes send a file key and transferable bytes to the worker", async t => {
   const original = Object.getOwnPropertyDescriptor(globalThis, "Worker");
   t.after(() => {

@@ -422,6 +422,7 @@ $("share-files").onchange = $("share-folder").onchange = event => {
   room.transfers.share(pickedFiles(files));
 };
 $("file-search").oninput = event => {
+  room.transfers.clearSelection();
   room.transfers.search = event.target.value;
   room.transfers.limit = 80;
   room.transfers.render();
@@ -434,6 +435,8 @@ $("file-search").onkeydown = event => {
   else $("files-panel").focus();
 };
 $("more-files").onclick = () => { room.transfers.limit += 80; room.transfers.render(); };
+$("select-files").onchange = event => room.transfers.selectAll(event.target.checked);
+$("batch-action").onclick = () => room.transfers.runAction();
 document.addEventListener("keydown", event => {
   if (!room || document.querySelector("dialog[open]") || event.defaultPrevented || event.isComposing ||
       event.ctrlKey || event.altKey || event.metaKey || event.target.closest("input, textarea, select, [contenteditable=true]")) return;
